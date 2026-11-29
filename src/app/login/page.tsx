@@ -28,10 +28,10 @@ export default function LoginPage() {
   const [isSignUp, setIsSignUp] = useState<boolean>(false);
   const [isForgotModalOpen, setIsForgotModalOpen] = useState<boolean>(false);
 
-  // Form states
-  const [email, setEmail] = useState<string>("user@mediwise.health");
-  const [password, setPassword] = useState<string>("••••••••••••");
-  const [fullName, setFullName] = useState<string>("Vishwas Sharma");
+  // Form states (Genuine authentication - no prefilled demo credentials)
+  const [email, setEmail] = useState<string>("");
+  const [password, setPassword] = useState<string>("");
+  const [fullName, setFullName] = useState<string>("");
   const [showPassword, setShowPassword] = useState<boolean>(false);
   const [rememberMe, setRememberMe] = useState<boolean>(true);
 
@@ -48,77 +48,32 @@ export default function LoginPage() {
     setSuccessMessage(null);
 
     try {
+      const trimmedEmail = email.trim();
+      if (!trimmedEmail || !password) {
+        throw new Error("Email and password are required.");
+      }
+
       if (isSignUp) {
-        await authApi.register(fullName, email, password);
-        setSuccessMessage("Account created successfully! Welcome to MediWise.");
-      } else {
-        try {
-          await authApi.login(email, password);
-          setSuccessMessage("Logged in successfully! Redirecting to health dashboard...");
-        } catch (loginErr: any) {
-          // If demo account and user doesn't exist in database yet, auto-register
-          if (
-            loginErr.message?.includes('Invalid email or password') && 
-            (email.includes('mediwise') || email.includes('apex'))
-          ) {
-            await authApi.register(fullName || 'Vishwas Sharma', email, password);
-            setSuccessMessage("Demo account initialized & logged in! Redirecting...");
-          } else {
-            throw loginErr;
-          }
+        if (!fullName.trim() || fullName.trim().length < 2) {
+          throw new Error("Please enter your full name (at least 2 characters).");
         }
+        if (password.length < 8) {
+          throw new Error("Password must be at least 8 characters long.");
+        }
+        await authApi.register(fullName.trim(), trimmedEmail, password);
+        setSuccessMessage("Account created successfully! Redirecting to MediWise...");
+      } else {
+        await authApi.login(trimmedEmail, password);
+        setSuccessMessage("Logged in successfully! Redirecting to health dashboard...");
       }
 
-      setTimeout(() => {
-        router.push("/");
-      }, 1000);
-    } catch (err: any) {
-      setErrorMessage(err.message || 'Authentication failed. Please check your credentials.');
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  // Quick Google Sign-In Simulation
-  const handleGoogleLogin = async () => {
-    setIsLoading(true);
-    setErrorMessage(null);
-    setSuccessMessage(null);
-
-    try {
-      // Connect to demo account for Vishwas Sharma
-      const googleEmail = "vishwas.google@mediwise.health";
-      const googlePass = "GoogleAuth2026!";
-      try {
-        await authApi.login(googleEmail, googlePass);
-      } catch (_) {
-        await authApi.register("Vishwas Sharma", googleEmail, googlePass);
-      }
-      setSuccessMessage("Authenticated with Google (Vishwas Sharma). Redirecting...");
       setTimeout(() => {
         router.push("/");
       }, 800);
     } catch (err: any) {
-      setErrorMessage(err.message || 'Google authentication failed.');
+      setErrorMessage(err.message || "Authentication failed. Please check your credentials.");
     } finally {
       setIsLoading(false);
-    }
-  };
-
-  // Quick Demo fill helper
-  const handleFillDemo = (type: "patient" | "senior" | "doctor") => {
-    if (type === "patient") {
-      setEmail("vishwas.sharma@mediwise.health");
-      setPassword("Patient2026!");
-      setFullName("Vishwas Sharma");
-    } else if (type === "senior") {
-      setEmail("ramesh.sharma@mediwise.health");
-      setPassword("SeniorCare#2026");
-      setFullName("Ramesh Sharma (Senior)");
-    } else {
-      setEmail("dr.kapoor@apexmultispeciality.com");
-      setPassword("DoctorVerified2026");
-      setFullName("Dr. Arvind Kapoor");
     }
   };
 
@@ -294,37 +249,6 @@ export default function LoginPage() {
               </div>
             )}
 
-            {/* Quick Demo Autofill Pills (for Evaluator Convenience) */}
-            <div className="mb-5 p-2 rounded-xl bg-slate-50 border border-slate-100 flex items-center justify-between text-[11px]">
-              <span className="text-slate-500 font-semibold flex items-center space-x-1">
-                <Sparkles className="w-3 h-3 text-sky-500" />
-                <span>Demo Sign-In:</span>
-              </span>
-              <div className="flex space-x-1.5">
-                <button
-                  type="button"
-                  onClick={() => handleFillDemo("patient")}
-                  className="px-2 py-0.5 rounded-md bg-white border border-slate-200 hover:border-sky-400 text-slate-700 font-medium transition-colors"
-                >
-                  Vishwas
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleFillDemo("senior")}
-                  className="px-2 py-0.5 rounded-md bg-white border border-slate-200 hover:border-sky-400 text-slate-700 font-medium transition-colors"
-                >
-                  Ramesh (Senior)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleFillDemo("doctor")}
-                  className="px-2 py-0.5 rounded-md bg-white border border-slate-200 hover:border-sky-400 text-slate-700 font-medium transition-colors"
-                >
-                  Dr. Kapoor
-                </button>
-              </div>
-            </div>
-
             {/* Form */}
             <form onSubmit={handleSubmit} className="space-y-4">
               
@@ -426,46 +350,8 @@ export default function LoginPage() {
 
             </form>
 
-            {/* Divider */}
-            <div className="relative my-5">
-              <div className="absolute inset-0 flex items-center">
-                <div className="w-full border-t border-slate-200" />
-              </div>
-              <div className="relative flex justify-center text-xs">
-                <span className="px-3 bg-white text-slate-400 font-medium">or</span>
-              </div>
-            </div>
-
-            {/* Continue with Google */}
-            <button
-              type="button"
-              onClick={handleGoogleLogin}
-              disabled={isLoading}
-              className="w-full py-2.5 px-4 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold text-xs flex items-center justify-center shadow-xs transition-colors"
-            >
-              <svg className="w-4 h-4 mr-2.5" viewBox="0 0 24 24">
-                <path
-                  fill="#4285F4"
-                  d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-                />
-                <path
-                  fill="#34A853"
-                  d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-                />
-                <path
-                  fill="#FBBC05"
-                  d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
-                />
-                <path
-                  fill="#EA4335"
-                  d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
-                />
-              </svg>
-              <span>Continue with Google</span>
-            </button>
-
             {/* Toggle Sign Up / Login */}
-            <div className="mt-5 text-center text-xs text-slate-500">
+            <div className="mt-6 pt-5 border-t border-slate-100 text-center text-xs text-slate-500">
               {isSignUp ? (
                 <>
                   Already have an account?{" "}
@@ -474,6 +360,7 @@ export default function LoginPage() {
                     onClick={() => {
                       setIsSignUp(false);
                       setSuccessMessage(null);
+                      setErrorMessage(null);
                     }}
                     className="font-bold text-[#0084c7] hover:underline"
                   >
@@ -488,6 +375,7 @@ export default function LoginPage() {
                     onClick={() => {
                       setIsSignUp(true);
                       setSuccessMessage(null);
+                      setErrorMessage(null);
                     }}
                     className="font-bold text-[#0084c7] hover:underline"
                   >
@@ -516,31 +404,17 @@ export default function LoginPage() {
       {isForgotModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl p-6 max-w-sm w-full space-y-4 shadow-2xl animate-in zoom-in-95 duration-150">
-            <h3 className="text-base font-bold text-slate-900">Reset Password</h3>
-            <p className="text-xs text-slate-500">
-              Enter your registered email address and we will dispatch a password recovery link.
+            <h3 className="text-base font-bold text-slate-900">Password Recovery</h3>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Automated email password reset requires an active SMTP mail server configuration, which is not currently enabled in this environment. Please contact your MediWise administrator or register a new account.
             </p>
-            <input
-              type="email"
-              placeholder="Enter your email"
-              defaultValue={email}
-              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
-            />
             <div className="flex justify-end space-x-2 pt-2">
               <button
+                type="button"
                 onClick={() => setIsForgotModalOpen(false)}
-                className="px-4 py-2 text-xs font-semibold text-slate-600 hover:text-slate-800"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={() => {
-                  alert("Recovery link sent to your email!");
-                  setIsForgotModalOpen(false);
-                }}
                 className="px-4 py-2 bg-[#0084c7] text-white rounded-xl text-xs font-bold shadow-xs"
               >
-                Send Reset Link
+                Close
               </button>
             </div>
           </div>

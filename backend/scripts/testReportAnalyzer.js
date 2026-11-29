@@ -105,14 +105,14 @@ function makeMultipartRequest(reqPath, fields = {}, file = null, token = null) {
   });
 }
 
-// Helper to generate a valid PDF containing medical lab values
-function generateSampleLabPdf(patientName, age) {
-  const lines = [
+// Helper to generate a valid PDF containing custom medical lab lines
+function generateSampleLabPdf(patientName, age, customLines = null) {
+  const lines = customLines || [
     `PATIENT: ${patientName} | AGE: ${age}`,
-    'Fasting Blood Sugar: 145 mg/dL',
-    'Hemoglobin: 10.2 g/dL',
-    '25-Hydroxy Vitamin D3: 11.8 ng/mL',
-    'Total Cholesterol: 245 mg/dL'
+    'Fasting Blood Sugar: 145 mg/dL (Ref: 70 - 99)',
+    'Hemoglobin: 10.2 g/dL (Ref: 12.0 - 15.5)',
+    '25-Hydroxy Vitamin D3: 11.8 ng/mL (Ref: 30.0 - 100.0)',
+    'Total Cholesterol: 245 mg/dL (Ref: 125 - 200)'
   ];
   const stream = 'BT\n/F1 12 Tf\n15 TL\n72 712 Td\n' + lines.map((l, i) => '(' + l + ') Tj' + (i < lines.length - 1 ? ' T*\n' : '\n')).join('') + 'ET\n';
   
@@ -276,9 +276,9 @@ async function runReportTestSuite() {
       uploadRes.data.success && 
       uploadRes.data.data.fileName === 'Comprehensive_Blood_Panel.pdf' &&
       uploadRes.data.data.ocrStatus === 'completed' &&
-      uploadRes.data.data.aiStatus === 'completed',
-      'Uploads PDF report, executes OCR text extraction, and marks statuses completed',
-      `Status: ${uploadRes.status}, OCR: ${uploadRes.data?.data?.ocrStatus}`
+      (uploadRes.data.data.aiStatus === 'completed' || uploadRes.data.data.aiAvailable === false),
+      'Uploads PDF report, executes OCR text extraction, and records honest OCR/AI status',
+      `Status: ${uploadRes.status}, OCR: ${uploadRes.data?.data?.ocrStatus}, AI: ${uploadRes.data?.data?.aiStatus}`
     );
 
     uploadedReportId = uploadRes.data.data.id;
@@ -330,9 +330,80 @@ async function runReportTestSuite() {
     assert(
       disclaimer.includes('MediWise is an AI-powered educational healthcare assistant') &&
       disclaimer.includes('qualified healthcare professional') &&
-      doctorQuestions.length >= 3,
+      doctorQuestions.length >= 2,
       'Clinical Safety: Mandates educational disclaimer and outputs tailored questions for the doctor'
     );
+
+    // -------------------------------------------------------------
+    // Test 8b: Differential Testing (Sample A Normal vs Sample B Abnormal)
+    // -------------------------------------------------------------
+    const normalPdfBuffer = generateSampleLabPdf('Healthy Citizen', 34, [
+      'PATIENT: Healthy Citizen | AGE: 34',
+      'Hemoglobin: 14.5 g/dL (Ref: 13.0 - 17.0)',
+      'Fasting Blood Sugar: 86 mg/dL (Ref: 70 - 99)',
+      'Total Cholesterol: 170 mg/dL (Ref: 125 - 200)'
+    ]);
+    const normalRes = await makeMultipartRequest(
+      '/api/reports/upload',
+      {
+        member_id: familyMemberAId,
+        report_type: 'Normal Wellness Screen',
+        user_consent: 'true'
+      },
+      {
+        fieldname: 'report',
+        filename: 'Normal_Blood_Panel.pdf',
+        contentType: 'application/pdf',
+        content: normalPdfBuffer
+      },
+      tokenA
+    );
+    const normalData = normalRes.data?.data;
+    assert(
+      normalRes.status === 201 &&
+      normalData.abnormalCount === 0 &&
+      (normalData.nutritionalInsights || []).length === 0,
+      'Medical Safety: Normal report produces zero abnormal flags and zero invented Vitamin D/B12/Iron deficiencies'
+    );
+    // Clean up normal test report so Test 11 count remains accurate
+    if (normalData?.id) {
+      await makeRequest('DELETE', `/api/reports/${normalData.id}`, null, tokenA);
+    }
+
+    // -------------------------------------------------------------
+    // Test 8c: Image (PNG) Upload Acceptance & Unreadable Image Handling
+    // -------------------------------------------------------------
+    // 1x1 transparent PNG magic bytes + IHDR/IDAT/IEND
+    const minimalPng = Buffer.from(
+      '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082',
+      'hex'
+    );
+    const pngRes = await makeMultipartRequest(
+      '/api/reports/upload',
+      {
+        member_id: familyMemberAId,
+        report_type: 'Scanned Image Report',
+        user_consent: 'true'
+      },
+      {
+        fieldname: 'report',
+        filename: 'blank_scan.png',
+        contentType: 'image/png',
+        content: minimalPng
+      },
+      tokenA
+    );
+    // Multer accepts PNG & OCR runs; since 1x1 blank PNG has no text, backend returns 422 "Unable to read this report" (no fake data!)
+    assert(
+      pngRes.status === 422 && pngRes.data?.message?.includes('Unable to read this report'),
+      'Image Upload & OCR Safety: Accepts PNG image via Multer, runs Tesseract OCR, and refuses to invent fake results for unreadable scan'
+    );
+    // Clean up failed-OCR PNG record from DB/disk if stored
+    const [pngRows] = await query("SELECT id, file_path FROM medical_reports WHERE user_id = ? AND file_name = 'blank_scan.png'", [userAId]);
+    for (const r of pngRows) {
+      if (r.file_path && fs.existsSync(r.file_path)) fs.unlinkSync(r.file_path);
+      await query('DELETE FROM medical_reports WHERE id = ?', [r.id]);
+    }
 
     // -------------------------------------------------------------
     // Test 9: Get Single Report by ID

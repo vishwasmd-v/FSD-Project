@@ -15,6 +15,7 @@ import {
   HeartPulse,
   Lock
 } from "lucide-react";
+import { authApi, clearStoredAuth, getStoredToken, getStoredUser } from "@/lib/api";
 
 export default function Navbar() {
   const pathname = usePathname();
@@ -30,18 +31,40 @@ export default function Navbar() {
       document.body.classList.add("elderly-mode");
     }
 
-    // Check logged in user
-    try {
-      const userStr = localStorage.getItem("mediwise_user");
-      if (userStr) {
-        setCurrentUser(JSON.parse(userStr));
-      } else {
+    // Verify stored user session with backend JWT validation
+    async function verifySession() {
+      const token = getStoredToken();
+      const storedUser = getStoredUser();
+      if (!token) {
         setCurrentUser(null);
+        return;
       }
-    } catch (_) {
-      setCurrentUser(null);
+      if (storedUser) {
+        setCurrentUser(storedUser);
+      }
+      try {
+        const res = await authApi.getMe();
+        if (res?.success && res?.user) {
+          setCurrentUser(res.user);
+          localStorage.setItem("mediwise_user", JSON.stringify(res.user));
+        }
+      } catch (err: any) {
+        // Clear invalid/expired JWT if server explicitly rejects it
+        if (err?.message?.toLowerCase().includes("unauthorized") || err?.message?.toLowerCase().includes("token") || err?.message?.toLowerCase().includes("expired")) {
+          clearStoredAuth();
+          setCurrentUser(null);
+        }
+      }
     }
+    verifySession();
   }, [pathname]);
+
+  const handleLogout = async () => {
+    await authApi.logout();
+    setCurrentUser(null);
+    setMobileMenuOpen(false);
+    window.location.href = "/login";
+  };
 
   const toggleElderlyMode = () => {
     const nextVal = !elderlyMode;
@@ -128,12 +151,7 @@ export default function Navbar() {
                   <span>{currentUser.full_name?.split(' ')[0] || 'Citizen'}</span>
                 </span>
                 <button
-                  onClick={() => {
-                    localStorage.removeItem('mediwise_token');
-                    localStorage.removeItem('mediwise_user');
-                    setCurrentUser(null);
-                    window.location.href = '/login';
-                  }}
+                  onClick={handleLogout}
                   className="px-2 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:text-rose-600 hover:bg-rose-50 transition-colors"
                 >
                   Logout
@@ -221,14 +239,28 @@ export default function Navbar() {
             );
           })}
           <div className="pt-2 space-y-2">
-            <Link
-              href="/login"
-              onClick={() => setMobileMenuOpen(false)}
-              className="w-full flex items-center justify-center space-x-2 px-4 py-3 rounded-xl bg-teal-600 text-white font-bold text-center shadow-xs"
-            >
-              <Lock className="w-5 h-5" />
-              <span>Official MediWise Portal Login</span>
-            </Link>
+            {currentUser ? (
+              <div className="flex items-center justify-between p-3 rounded-xl bg-slate-100 border border-slate-200">
+                <span className="text-sm font-bold text-slate-900">
+                  Signed in as {currentUser.full_name || currentUser.email}
+                </span>
+                <button
+                  onClick={handleLogout}
+                  className="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-bold"
+                >
+                  Logout
+                </button>
+              </div>
+            ) : (
+              <Link
+                href="/login"
+                onClick={() => setMobileMenuOpen(false)}
+                className="w-full flex items-center justify-center space-x-2 px-4 py-3 rounded-xl bg-teal-600 text-white font-bold text-center shadow-xs"
+              >
+                <Lock className="w-5 h-5" />
+                <span>Official MediWise Portal Login</span>
+              </Link>
+            )}
             <a
               href="tel:112"
               className="w-full flex items-center justify-center space-x-2 px-4 py-3 rounded-xl bg-rose-600 text-white font-bold text-center"

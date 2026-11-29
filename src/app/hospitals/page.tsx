@@ -1,82 +1,104 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { Hospital, BudgetTier } from "@/types";
-import { initialHospitals } from "@/data/hospitalsData";
-import { initialFamilyMembers } from "@/data/familyData";
+import { Hospital, FamilyMember, TreatmentCost } from "@/types";
 import HospitalCard from "@/components/HospitalCard";
 import CostEstimatorModal from "@/components/CostEstimatorModal";
 import HospitalComparisonModal from "@/components/HospitalComparisonModal";
 import AppointmentModal from "@/components/AppointmentModal";
-import { hospitalsApi } from "@/lib/api";
-import { 
-  Building2, 
-  Search, 
-  Filter, 
-  Sparkles, 
-  CheckCircle2, 
-  SlidersHorizontal, 
-  ArrowUpDown, 
-  Bed, 
-  ShieldCheck, 
-  PhoneCall,
-  X
+import { appointmentsApi, familyApi, getStoredToken, hospitalsApi } from "@/lib/api";
+import {
+  Building2,
+  Search,
+  ArrowUpDown,
+  AlertCircle,
+  RefreshCw,
 } from "lucide-react";
 
 function mapBackendHospital(h: any): Hospital {
-  const minCostEstimate = (h.treatment_estimates || []).find((t: any) => t.min_cost !== null);
-  const consultationFee = minCostEstimate ? parseFloat(minCostEstimate.min_cost) : (h.consultation_fee || 750);
-  
-  let budgetTier: BudgetTier = 'Moderate';
-  if (consultationFee <= 600) budgetTier = 'Budget-Friendly';
-  else if (consultationFee > 1000) budgetTier = 'Premium';
+  const estimates = Array.isArray(h.treatment_estimates) ? h.treatment_estimates : [];
+  const verifiedEstimate = estimates.find((t: any) => t.min_cost !== null && t.min_cost !== undefined);
+  const consultationFee = verifiedEstimate
+    ? parseFloat(verifiedEstimate.min_cost)
+    : h.consultation_fee
+    ? parseFloat(h.consultation_fee)
+    : null;
+
+  let budgetTier: Hospital["budgetTier"] = "Unverified";
+  if (consultationFee !== null) {
+    if (consultationFee <= 600) budgetTier = "Budget-Friendly";
+    else if (consultationFee <= 1000) budgetTier = "Moderate";
+    else budgetTier = "Premium";
+  }
+
+  const treatmentCosts: Record<string, TreatmentCost> = {};
+  for (const t of estimates) {
+    if (t.min_cost !== null && t.max_cost !== null) {
+      const minC = parseFloat(t.min_cost);
+      const maxC = parseFloat(t.max_cost);
+      treatmentCosts[t.treatment_name] = {
+        procedureName: t.treatment_name,
+        minCost: minC,
+        maxCost: maxC,
+        averageCost: Math.round((minC + maxC) / 2),
+        consultationFee: consultationFee || 0,
+        diagnosticCostEst: 0,
+        roomRentPerDay: 0,
+      };
+    }
+  }
 
   const defaultImages = [
-    'https://images.unsplash.com/photo-1587351021759-3e566b6af7cc?auto=format&fit=crop&w=1200&q=80',
-    'https://images.unsplash.com/photo-1519494026892-80bbd2d6fd0d?auto=format&fit=crop&w=1200&q=80',
-    'https://images.unsplash.com/photo-1516549655169-df83a0774514?auto=format&fit=crop&w=1200&q=80',
-    'https://images.unsplash.com/photo-1586773860418-d37222d8fce3?auto=format&fit=crop&w=1200&q=80'
+    "https://images.unsplash.com/photo-1587351021759-3e566b6af7cc?auto=format&fit=crop&w=1200&q=80",
+    "https://images.unsplash.com/photo-1519494026892-80bbd2d6fd0d?auto=format&fit=crop&w=1200&q=80",
+    "https://images.unsplash.com/photo-1516549655169-df83a0774514?auto=format&fit=crop&w=1200&q=80",
+    "https://images.unsplash.com/photo-1586773860418-d37222d8fce3?auto=format&fit=crop&w=1200&q=80",
   ];
   const imageIdx = Math.abs(Number(h.id) || 1) % defaultImages.length;
 
   return {
     id: String(h.id),
     name: h.name,
-    tagline: h.tagline || 'Excellence in Multispeciality Clinical Care',
+    tagline: h.tagline || null,
     city: h.city,
     locality: h.locality,
-    address: h.address || `${h.locality}, ${h.city}, Karnataka`,
-    distanceKm: h.distance_km || Math.round((2.5 + ((Number(h.id) * 1.3) % 12)) * 10) / 10,
-    rating: h.rating ? parseFloat(h.rating) : 4.5,
-    reviewCount: h.review_count || 120,
+    address: h.address || null,
+    distanceKm: h.distance_km ? parseFloat(h.distance_km) : null,
+    rating: h.rating ? parseFloat(h.rating) : null,
+    reviewCount: h.review_count || null,
     budgetTier,
     consultationFee,
     emergency24x7: Boolean(h.emergency_24x7),
     cashlessInsurance: Boolean(h.cashless_insurance_available),
-    icuBedsAvailable: h.icu_beds_count || 15,
-    generalBedsAvailable: h.general_beds_count || 120,
-    specialties: h.specialties && h.specialties.length > 0 ? h.specialties : ['General Medicine'],
-    facilities: ['Emergency 24x7', 'ICU', 'Diagnostic Laboratory', 'Pharmacy'],
-    treatmentCosts: {},
+    icuBedsAvailable: h.icu_beds_count ?? null,
+    generalBedsAvailable: h.general_beds_count ?? null,
+    specialties: Array.isArray(h.specialties) ? h.specialties : [],
+    facilities: [],
+    treatmentCosts,
     reviews: [],
-    phone: h.contact_number || '+91 80 2699 5555',
-    emergencyPhone: h.emergency_number || '+91 80 2699 5000',
+    phone: h.contact_number || null,
+    emergencyPhone: h.emergency_number || null,
     image: h.image_url || defaultImages[imageIdx],
-    accreditations: ['NABH', 'NABL']
+    accreditations: h.accreditations ? String(h.accreditations).split(",").map((s: string) => s.trim()).filter(Boolean) : [],
+    verificationStatus: h.verification_status || "pending",
+    dataSource: h.data_source || "owner_reference",
   };
 }
 
 export default function HospitalsPage() {
-  const [hospitals, setHospitals] = useState<Hospital[]>(initialHospitals);
+  const [hospitals, setHospitals] = useState<Hospital[]>([]);
+  const [familyMembers, setFamilyMembers] = useState<FamilyMember[]>([]);
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [selectedCity, setSelectedCity] = useState<string>("All");
   const [selectedBudgetTier, setSelectedBudgetTier] = useState<string>("All");
   const [selectedSpecialty, setSelectedSpecialty] = useState<string>("All");
   const [emergencyOnly, setEmergencyOnly] = useState<boolean>(false);
   const [cashlessOnly, setCashlessOnly] = useState<boolean>(false);
-  const [maxBudget, setMaxBudget] = useState<number>(2000);
-  const [sortBy, setSortBy] = useState<"rating" | "distance" | "cost">("rating");
+  const [maxBudget, setMaxBudget] = useState<number>(2500);
+  const [sortBy, setSortBy] = useState<"name" | "rating" | "cost">("name");
   const [loading, setLoading] = useState<boolean>(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [bookingFeedback, setBookingFeedback] = useState<string | null>(null);
 
   // Comparison state
   const [comparedHospitalIds, setComparedHospitalIds] = useState<string[]>([]);
@@ -87,64 +109,84 @@ export default function HospitalsPage() {
   const [bookingHospital, setBookingHospital] = useState<Hospital | null>(null);
   const [isAppointmentModalOpen, setIsAppointmentModalOpen] = useState<boolean>(false);
 
-  // Load live hospitals from Express backend on mount
-  useEffect(() => {
-    async function loadLiveHospitals() {
-      try {
-        const res = await hospitalsApi.getHospitals();
-        if (res.success && res.data && res.data.length > 0) {
-          const mapped = res.data.map(mapBackendHospital);
-          setHospitals(mapped);
-        }
-      } catch (err) {
-        console.warn("Could not load live hospitals from backend, using default reference data:", err);
-      } finally {
-        setLoading(false);
+  const loadLiveHospitals = async () => {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const res = await hospitalsApi.getHospitals();
+      if (res.success && Array.isArray(res.data)) {
+        setHospitals(res.data.map(mapBackendHospital));
+      } else {
+        throw new Error(res.message || "Unexpected response from hospital directory service.");
       }
+    } catch (err: any) {
+      setLoadError(
+        err?.message || "Unable to connect to the MediWise backend hospital database."
+      );
+      setHospitals([]);
+    } finally {
+      setLoading(false);
     }
+  };
+
+  useEffect(() => {
     loadLiveHospitals();
+    if (getStoredToken()) {
+      familyApi
+        .getFamilyMembers()
+        .then((res) => {
+          if (res?.success && Array.isArray(res.data)) {
+            setFamilyMembers(res.data);
+          }
+        })
+        .catch(() => {});
+    }
   }, []);
 
-  // Collect unique specialties across hospitals
   const allSpecialties = Array.from(
     new Set(hospitals.flatMap((h) => h.specialties))
-  );
+  ).sort();
 
-  // Filtering logic
   const filteredHospitals = hospitals.filter((h) => {
-    // City
-    const matchesCity = selectedCity === "All" || h.city.toLowerCase() === selectedCity.toLowerCase();
+    const matchesCity =
+      selectedCity === "All" || h.city.toLowerCase() === selectedCity.toLowerCase();
 
-    // Search query
     const matchesSearch =
+      !searchQuery.trim() ||
       h.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
       h.locality.toLowerCase().includes(searchQuery.toLowerCase()) ||
       h.specialties.some((s) => s.toLowerCase().includes(searchQuery.toLowerCase()));
 
-    // Budget tier
     const matchesBudget =
       selectedBudgetTier === "All" || h.budgetTier === selectedBudgetTier;
 
-    // Specialty
     const matchesSpecialty =
       selectedSpecialty === "All" || h.specialties.includes(selectedSpecialty);
 
-    // Emergency & Cashless
     const matchesEmergency = !emergencyOnly || h.emergency24x7;
     const matchesCashless = !cashlessOnly || h.cashlessInsurance;
 
-    // Consultation fee
-    const matchesFee = h.consultationFee <= maxBudget;
+    // Only apply numeric fee ceiling if hospital has a verified fee OR user specifically lowered maxBudget below default
+    const matchesFee =
+      h.consultationFee === null
+        ? maxBudget === 2500
+        : h.consultationFee <= maxBudget;
 
-    return matchesCity && matchesSearch && matchesBudget && matchesSpecialty && matchesEmergency && matchesCashless && matchesFee;
+    return (
+      matchesCity &&
+      matchesSearch &&
+      matchesBudget &&
+      matchesSpecialty &&
+      matchesEmergency &&
+      matchesCashless &&
+      matchesFee
+    );
   });
 
-  // Sorting logic
   filteredHospitals.sort((a, b) => {
-    if (sortBy === "rating") return b.rating - a.rating;
-    if (sortBy === "distance") return a.distanceKm - b.distanceKm;
-    if (sortBy === "cost") return a.consultationFee - b.consultationFee;
-    return 0;
+    if (sortBy === "rating") return (b.rating || 0) - (a.rating || 0);
+    if (sortBy === "cost") return (a.consultationFee ?? 999999) - (b.consultationFee ?? 999999);
+    return a.name.localeCompare(b.name);
   });
 
   const toggleCompare = (hospitalId: string) => {
@@ -159,37 +201,90 @@ export default function HospitalsPage() {
     }
   };
 
-  const comparedHospitalsList = initialHospitals.filter((h) =>
+  const comparedHospitalsList = hospitals.filter((h) =>
     comparedHospitalIds.includes(h.id)
   );
 
+  const handleBookFromHospital = async (data: any) => {
+    if (!getStoredToken()) {
+      alert("Please sign in to your MediWise account before booking an appointment.");
+      window.location.href = "/login";
+      return;
+    }
+
+    try {
+      const res = await appointmentsApi.createAppointment({
+        member_id: Number(data.memberId) || undefined,
+        hospital_id: Number(bookingHospital?.id || data.hospitalId),
+        doctor_name: data.doctorName,
+        specialty: data.specialty,
+        appointment_date: data.appointmentDate,
+        time_slot: data.timeSlot,
+        reason_for_visit: data.reasonForVisit,
+        reminder_enabled: true,
+        reminder_frequency: data.reminderFrequency,
+        caregiver_assisted: data.caregiverAssisted,
+      });
+
+      if (res.success) {
+        setBookingFeedback(
+          `Appointment saved to MySQL for ${data.memberName} at ${bookingHospital?.name || data.hospitalName} on ${data.appointmentDate}.`
+        );
+      }
+    } catch (err: any) {
+      alert(err?.message || "Failed to save appointment. Please ensure you have added a family profile in Family Care.");
+    }
+  };
+
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-8">
-      
       {/* Page Header */}
       <div className="bg-gradient-to-r from-teal-900 to-slate-900 rounded-3xl p-8 sm:p-10 text-white relative overflow-hidden shadow-xl">
         <div className="max-w-3xl space-y-3 relative z-10">
           <div className="inline-flex items-center space-x-2 px-3 py-1 rounded-full bg-teal-500/20 text-teal-300 text-xs font-bold border border-teal-500/30">
             <Building2 className="w-3.5 h-3.5" />
-            <span>Module 1: Hospital Recommendation & Cost Estimation</span>
+            <span>Module 1: Hospital Recommendation & Cost Verification</span>
           </div>
           <h1 className="text-3xl sm:text-4xl font-black tracking-tight">
-            Find Suitable Hospitals by Budget & Medical Needs
+            Find Hospitals in Bengaluru &amp; Mysuru
           </h1>
           <p className="text-sm text-slate-300 leading-relaxed">
-            Compare accredited hospitals based on Google patient reviews, specialized treatments, 
-            available ICU beds, and transparent upfront treatment expense calculations.
+            Browse real hospital records stored in MySQL. Unverified prices, beds, and ratings are transparently labeled instead of fabricated.
           </p>
         </div>
       </div>
 
+      {bookingFeedback && (
+        <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-bold flex items-center justify-between">
+          <span>{bookingFeedback}</span>
+          <button onClick={() => setBookingFeedback(null)} className="underline text-emerald-700">
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {loadError && (
+        <div className="p-6 rounded-3xl bg-rose-50 border border-rose-200 text-rose-900 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start space-x-3">
+            <AlertCircle className="w-6 h-6 text-rose-600 shrink-0 mt-0.5" />
+            <div>
+              <h3 className="text-sm font-bold">Hospital Database Unavailable</h3>
+              <p className="text-xs text-rose-700 mt-0.5">{loadError}</p>
+            </div>
+          </div>
+          <button
+            onClick={loadLiveHospitals}
+            className="flex items-center space-x-1.5 px-4 py-2 rounded-xl bg-rose-600 text-white text-xs font-bold hover:bg-rose-700"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>Retry Connection</span>
+          </button>
+        </div>
+      )}
+
       {/* Search & Filter Bar */}
       <div className="bg-white rounded-3xl border border-slate-200/90 shadow-xs p-6 space-y-6">
-        
-        {/* Top Search Input & Quick Tabs */}
         <div className="flex flex-col md:flex-row gap-4 items-center justify-between">
-          
-          {/* Search box */}
           <div className="relative w-full md:w-96">
             <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
             <input
@@ -201,7 +296,6 @@ export default function HospitalsPage() {
             />
           </div>
 
-          {/* Budget Tier Switcher */}
           <div className="flex items-center space-x-1.5 p-1 bg-slate-100 rounded-2xl w-full md:w-auto overflow-x-auto">
             {["All", "Budget-Friendly", "Moderate", "Premium"].map((tier) => (
               <button
@@ -218,7 +312,6 @@ export default function HospitalsPage() {
             ))}
           </div>
 
-          {/* Sort Selector */}
           <div className="flex items-center space-x-2 w-full md:w-auto justify-end">
             <ArrowUpDown className="w-4 h-4 text-slate-400" />
             <select
@@ -226,18 +319,14 @@ export default function HospitalsPage() {
               onChange={(e) => setSortBy(e.target.value as any)}
               className="px-3 py-2 rounded-xl border border-slate-300 bg-white text-slate-800 text-xs font-semibold focus:ring-2 focus:ring-teal-500"
             >
+              <option value="name">Sort Alphabetically (A-Z)</option>
               <option value="rating">Highest Google Rating</option>
               <option value="cost">Lowest Consultation Fee</option>
-              <option value="distance">Nearest Distance</option>
             </select>
           </div>
-
         </div>
 
-        {/* Secondary Filter Line: City, Specialty & Checkboxes */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 pt-4 border-t border-slate-100 items-center text-xs">
-          
-          {/* City Dropdown */}
           <div>
             <label className="block font-bold text-slate-700 mb-1">Target City</label>
             <select
@@ -245,13 +334,12 @@ export default function HospitalsPage() {
               onChange={(e) => setSelectedCity(e.target.value)}
               className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-slate-800 text-xs font-semibold"
             >
-              <option value="All">All Cities (Bengaluru & Mysuru)</option>
-              <option value="Bengaluru">Bengaluru (11 Hospitals)</option>
-              <option value="Mysuru">Mysuru (5 Hospitals)</option>
+              <option value="All">All Cities (Bengaluru &amp; Mysuru)</option>
+              <option value="Bengaluru">Bengaluru</option>
+              <option value="Mysuru">Mysuru</option>
             </select>
           </div>
 
-          {/* Specialty Dropdown */}
           <div>
             <label className="block font-bold text-slate-700 mb-1">Medical Department</label>
             <select
@@ -268,11 +356,12 @@ export default function HospitalsPage() {
             </select>
           </div>
 
-          {/* Max Consultation Fee Slider */}
           <div>
             <div className="flex justify-between font-bold text-slate-700 mb-1">
-              <span>Max OPD Fee:</span>
-              <span className="text-teal-700 font-extrabold">₹{maxBudget}</span>
+              <span>Max Verified Fee:</span>
+              <span className="text-teal-700 font-extrabold">
+                {maxBudget === 2500 ? "Any" : `₹${maxBudget}`}
+              </span>
             </div>
             <input
               type="range"
@@ -285,7 +374,6 @@ export default function HospitalsPage() {
             />
           </div>
 
-          {/* Emergency 24/7 Checkbox */}
           <div className="flex items-center space-x-2 pt-4">
             <input
               type="checkbox"
@@ -295,11 +383,10 @@ export default function HospitalsPage() {
               className="w-4 h-4 text-teal-600 rounded-sm border-slate-300 accent-teal-600"
             />
             <label htmlFor="emergency-toggle" className="font-semibold text-slate-700 cursor-pointer">
-              24/7 Emergency & ICU Available
+              24/7 Emergency Verified
             </label>
           </div>
 
-          {/* Cashless TPA Checkbox */}
           <div className="flex items-center space-x-2 pt-4">
             <input
               type="checkbox"
@@ -309,18 +396,18 @@ export default function HospitalsPage() {
               className="w-4 h-4 text-teal-600 rounded-sm border-slate-300 accent-teal-600"
             />
             <label htmlFor="cashless-toggle" className="font-semibold text-slate-700 cursor-pointer">
-              Cashless Insurance (TPA) Tie-up
+              Cashless Insurance (TPA)
             </label>
           </div>
-
         </div>
-
       </div>
 
-      {/* Results Count & Quick Stats */}
+      {/* Results Count */}
       <div className="flex items-center justify-between text-xs text-slate-500 font-medium px-1">
         <span>
-          Showing <strong className="text-slate-900">{filteredHospitals.length}</strong> matching hospitals
+          {loading ? "Loading real hospital records from MySQL..." : (
+            <>Showing <strong className="text-slate-900">{filteredHospitals.length}</strong> database hospital record(s)</>
+          )}
         </span>
         {comparedHospitalIds.length > 0 && (
           <span className="text-teal-700 font-bold">
@@ -330,7 +417,13 @@ export default function HospitalsPage() {
       </div>
 
       {/* Hospital Cards Grid */}
-      {filteredHospitals.length > 0 ? (
+      {loading ? (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+          {[1, 2, 3].map((n) => (
+            <div key={n} className="h-96 bg-white rounded-2xl border border-slate-200 animate-pulse p-5" />
+          ))}
+        </div>
+      ) : filteredHospitals.length > 0 ? (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {filteredHospitals.map((hospital) => (
             <HospitalCard
@@ -338,6 +431,11 @@ export default function HospitalsPage() {
               hospital={hospital}
               onEstimateCost={(h) => setEstimatingHospital(h)}
               onBookAppointment={(h) => {
+                if (!getStoredToken()) {
+                  alert("Please sign in to schedule an appointment.");
+                  window.location.href = "/login";
+                  return;
+                }
                 setBookingHospital(h);
                 setIsAppointmentModalOpen(true);
               }}
@@ -351,14 +449,15 @@ export default function HospitalsPage() {
           <Building2 className="w-12 h-12 text-slate-300 mx-auto" />
           <h3 className="text-lg font-bold text-slate-800">No Hospitals Match Your Current Criteria</h3>
           <p className="text-xs text-slate-500 max-w-md mx-auto">
-            Try adjusting your budget limit, clearing the medical department filter, or resetting search keywords.
+            Try clearing the budget ceiling or department filter. Note that initial records have unverified pricing until hospital schedules are confirmed.
           </p>
           <button
             onClick={() => {
               setSearchQuery("");
+              setSelectedCity("All");
               setSelectedBudgetTier("All");
               setSelectedSpecialty("All");
-              setMaxBudget(2000);
+              setMaxBudget(2500);
               setEmergencyOnly(false);
               setCashlessOnly(false);
             }}
@@ -397,6 +496,11 @@ export default function HospitalsPage() {
           onClose={() => setEstimatingHospital(null)}
           onBookAppointment={(h) => {
             setEstimatingHospital(null);
+            if (!getStoredToken()) {
+              alert("Please sign in to schedule an appointment.");
+              window.location.href = "/login";
+              return;
+            }
             setBookingHospital(h);
             setIsAppointmentModalOpen(true);
           }}
@@ -425,14 +529,11 @@ export default function HospitalsPage() {
         <AppointmentModal
           isOpen={isAppointmentModalOpen}
           onClose={() => setIsAppointmentModalOpen(false)}
-          familyMembers={initialFamilyMembers}
+          familyMembers={familyMembers}
           initialHospital={bookingHospital}
-          onSaveAppointment={(data) => {
-            alert(`Appointment requested successfully for ${data.memberName} at ${data.hospitalName}! Automated reminders are active.`);
-          }}
+          onSaveAppointment={handleBookFromHospital}
         />
       )}
-
     </div>
   );
 }

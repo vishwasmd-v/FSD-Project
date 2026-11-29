@@ -66,72 +66,73 @@ class GeminiService {
   }
 
   /**
-   * Calls Google Gemini 2.5 Flash with structured JSON output instructions
+   * Calls Google Gemini with structured JSON output & strict clinical safety rules
    */
   async analyzeWithGemini(reportText, context) {
     const prompt = `
-You are an expert clinical laboratory analysis assistant for the MediWise healthcare platform.
-Analyze the following patient medical report text and produce a clean, structured JSON analysis.
+You are a clinical laboratory assistant for MediWise. Analyze ONLY the extracted text from this patient's laboratory report.
 
 PATIENT CONTEXT:
-- Name: ${context.patientName || 'Patient'}
 - Age: ${context.patientAge ? context.patientAge + ' years' : 'Not specified'}
 - Gender: ${context.gender || 'Not specified'}
 - Report Category: ${context.reportType || 'General Diagnostic Panel'}
 
-CLINICAL TEXT EXTRACTED FROM REPORT:
+EXTRACTED REPORT TEXT:
 """
 ${reportText}
 """
 
+STRICT MEDICAL SAFETY & ACCURACY RULES (MANDATORY):
+1. NEVER invent or assume any test values, units, or numbers not explicitly written in the EXTRACTED REPORT TEXT.
+2. NEVER invent reference ranges. Extract "normalRange" ONLY if a reference range is explicitly printed in the report next to the test. If no reference range is printed in the report, set "normalRange": "Not stated in report" and "status": "Not Determined".
+3. NEVER automatically add Vitamin D, Vitamin B12, Iron, or other deficiencies unless that specific biomarker test was explicitly present in the report AND measured below its printed reference range. If no deficiencies are evidenced in the report, "nutritionalInsights" MUST be an empty array [].
+4. NEVER diagnose diseases or prescribe medications/dosages.
+5. Clearly distinguish extracted report values from general educational explanations. If insufficient information is present, explicitly state that it could not be determined from the report.
+
 OUTPUT FORMAT REQUIREMENTS:
-Output ONLY valid, parseable JSON conforming strictly to this structure:
+Output ONLY valid JSON conforming strictly to this structure:
 {
-  "reportType": "Detected or confirmed report name (e.g. Complete Blood Count, Lipid Profile)",
-  "overallHealthSummary": "2-3 concise, empathetic sentences explaining the key findings in simple language that a patient or senior caregiver can understand.",
+  "reportType": "Report title detected from text (or 'Diagnostic Laboratory Report')",
+  "overallHealthSummary": "2-3 clear sentences summarizing ONLY the explicitly extracted findings and whether values are within or outside the report's printed reference ranges.",
   "riskAssessment": "Low Risk" | "Moderate Risk" | "High Risk Attention Needed",
   "biomarkers": [
     {
-      "name": "Standard lab parameter name (e.g. Hemoglobin, Total Cholesterol)",
-      "category": "Department (e.g. Complete Blood Count, Lipid Profile, Kidney Function, Vitamins)",
-      "value": "Reported value as number or clean string (e.g. 10.2, 145)",
-      "unit": "Unit of measurement (e.g. g/dL, mg/dL, ng/mL)",
-      "normalRange": "Standard biological reference interval (e.g. 12.0 - 15.5)",
-      "status": "Normal" | "Low" | "High" | "Critical",
-      "explanation": "One clear sentence explaining what this marker does in the human body.",
-      "clinicalSignificance": "What this specific level indicates and common symptoms or implications."
+      "name": "Exact parameter name from report",
+      "category": "Department (e.g. Complete Blood Count, Lipid Profile, Metabolic)",
+      "value": "Exact measured value from report",
+      "unit": "Unit from report (or empty string if missing)",
+      "normalRange": "Exact reference range printed in report, or 'Not stated in report'",
+      "status": "Normal" | "Low" | "High" | "Critical" | "Not Determined",
+      "explanation": "One plain-language educational sentence explaining what this test measures.",
+      "clinicalSignificance": "Objective comparison against the report's stated range (or state that significance cannot be determined if range is missing)."
     }
   ],
   "nutritionalInsights": [
     {
-      "nutrient": "Name of nutrient (e.g. Vitamin D3, Iron, Vitamin B12, Calcium)",
-      "status": "Optimal" | "Borderline" | "Deficient",
-      "deficiencyName": "e.g. Hypovitaminosis D, Microcytic Anemia",
-      "possibleCauses": ["Cause 1", "Cause 2"],
-      "commonSymptoms": ["Symptom 1", "Symptom 2"],
-      "recommendedFoods": ["Food 1", "Food 2", "Food 3"],
-      "dietaryTips": "Practical, safe dietary guidance."
+      "nutrient": "Only include if explicitly tested and below printed reference range",
+      "status": "Borderline" | "Deficient",
+      "deficiencyName": "Descriptive note based ONLY on lab value (never a formal diagnosis)",
+      "possibleCauses": ["General educational cause 1", "Cause 2"],
+      "commonSymptoms": ["General symptom 1", "Symptom 2"],
+      "recommendedFoods": ["Whole food 1", "Food 2", "Food 3"],
+      "dietaryTips": "Safe general nutrition tip; advise consulting physician before supplements."
     }
   ],
-  "recommendedSpecialist": "Appropriate medical specialist to consult (e.g. General Physician, Endocrinologist, Cardiologist)",
+  "recommendedSpecialist": "Relevant specialist (or 'General Physician')",
   "suggestedQuestionsForDoctor": [
-    "3 to 5 targeted, insightful questions the patient should ask their doctor at their next visit."
+    "3 to 4 questions specifically tailored to the actual extracted results in this report."
   ],
   "actionableFollowUps": [
-    "3 to 4 non-prescriptive, safe lifestyle or dietary actions (e.g. hydration, sunlight, follow-up testing schedule)."
+    "2 to 3 safe, non-prescriptive next steps (e.g. share this report with your consulting physician)."
   ]
 }
-
-SAFETY RULES:
-- Never provide drug prescriptions or medical dosage recommendations.
-- Keep language compassionate, objective, and scientifically accurate.
 `;
 
     const response = await this.aiClient.models.generateContent({
       model: this.modelName,
       contents: prompt,
       config: {
-        temperature: 0.1,
+        temperature: 0.0,
         responseMimeType: 'application/json'
       }
     });
@@ -142,217 +143,184 @@ SAFETY RULES:
     // Compute counts
     const biomarkers = Array.isArray(parsed.biomarkers) ? parsed.biomarkers : [];
     const normalCount = biomarkers.filter(b => b.status === 'Normal').length;
-    const abnormalCount = biomarkers.filter(b => b.status !== 'Normal').length;
+    const abnormalCount = biomarkers.filter(b => b.status === 'Low' || b.status === 'High' || b.status === 'Critical').length;
 
     return {
       ...parsed,
       biomarkers,
       normalCount,
       abnormalCount,
+      aiAvailable: true,
+      aiStatusMessage: `Analyzed using ${this.modelName}`,
       medicalDisclaimer: MANDATORY_DISCLAIMER,
       geminiModelUsed: `${this.modelName} (Official GenAI API)`
     };
   }
 
   /**
-   * Deterministic rule-based clinical fallback parser when Gemini is unavailable
+   * Honest rule-based OCR extraction fallback when Gemini API is unavailable.
+   * STRICT RULE: Never invents values, never invents reference ranges, and never assumes deficiencies.
    */
   analyzeWithFallback(reportText, context, fallbackReason) {
-    const lower = reportText.toLowerCase();
+    const lines = reportText.split('\n').map(l => l.trim()).filter(Boolean);
 
-    // Standard clinical test definitions for regex extraction
     const biomarkerMatchers = [
       {
         name: 'Hemoglobin (Hb)',
         category: 'Complete Blood Count',
-        regex: /(?:hemoglobin|hb|hgb)[\s:=]+([0-9]+\.?[0-9]*)\s*(g\/dl)?/i,
-        unit: 'g/dL',
-        normalRange: '12.0 - 15.5',
-        low: 12.0,
-        high: 15.5,
-        criticalLow: 8.0,
-        explanation: 'Hemoglobin is the iron-containing protein in red blood cells that transports oxygen.',
-        clinicalSignificance: 'Low levels suggest anemia, which can cause fatigue, dizziness, and low stamina.'
+        regex: /(?:hemoglobin|hb|hgb)[\s:=]+([0-9]+\.?[0-9]*)\s*(g\/dl|g\/l)?/i,
+        defaultUnit: 'g/dL',
+        explanation: 'Hemoglobin is the protein in red blood cells that carries oxygen throughout your body.'
       },
       {
         name: 'Serum Ferritin',
         category: 'Iron Profile',
-        regex: /(?:ferritin|serum ferritin)[\s:=]+([0-9]+\.?[0-9]*)\s*(ng\/ml|µg\/l)?/i,
-        unit: 'ng/mL',
-        normalRange: '20.0 - 200.0',
-        low: 20.0,
-        high: 200.0,
-        criticalLow: 10.0,
-        explanation: 'Ferritin measures the total amount of iron stored inside your body tissues.',
-        clinicalSignificance: 'Low ferritin indicates depleted iron stores and iron deficiency.'
+        regex: /(?:ferritin|serum ferritin)[\s:=]+([0-9]+\.?[0-9]*)\s*(ng\/ml|µg\/l|ug\/l)?/i,
+        defaultUnit: 'ng/mL',
+        explanation: 'Ferritin reflects stored iron levels in your body.'
       },
       {
         name: 'Fasting Blood Glucose',
-        category: 'Diabetes & Glucose Metabolism',
-        regex: /(?:fasting blood sugar|fasting glucose|fbs|glucose[\s,-]*fasting)[\s:=]+([0-9]+\.?[0-9]*)\s*(mg\/dl)?/i,
-        unit: 'mg/dL',
-        normalRange: '70 - 99',
-        low: 70,
-        high: 99,
-        criticalHigh: 200,
-        explanation: 'Fasting blood glucose measures blood sugar after at least 8 hours of fasting.',
-        clinicalSignificance: 'Elevated fasting sugar indicates impaired glucose tolerance or diabetes.'
+        category: 'Metabolic & Glucose',
+        regex: /(?:fasting blood sugar|fasting glucose|fbs|glucose[\s,-]*fasting)[\s:=]+([0-9]+\.?[0-9]*)\s*(mg\/dl|mmol\/l)?/i,
+        defaultUnit: 'mg/dL',
+        explanation: 'Measures blood glucose concentration after fasting.'
       },
       {
         name: 'HbA1c (Glycated Hemoglobin)',
-        category: 'Diabetes & Glucose Metabolism',
+        category: 'Metabolic & Glucose',
         regex: /(?:hba1c|glycated hemoglobin)[\s:=]+([0-9]+\.?[0-9]*)\s*(%)?/i,
-        unit: '%',
-        normalRange: '4.0 - 5.6',
-        low: 4.0,
-        high: 5.6,
-        criticalHigh: 9.0,
-        explanation: 'HbA1c reflects your average blood sugar control over the past 2 to 3 months.',
-        clinicalSignificance: 'Levels between 5.7% and 6.4% indicate pre-diabetes; 6.5% or higher indicates diabetes.'
+        defaultUnit: '%',
+        explanation: 'Reflects average blood sugar over the past 2 to 3 months.'
       },
       {
         name: 'Total Cholesterol',
         category: 'Lipid Profile',
         regex: /(?:total cholesterol|cholesterol[\s,-]*total)[\s:=]+([0-9]+\.?[0-9]*)\s*(mg\/dl)?/i,
-        unit: 'mg/dL',
-        normalRange: '125 - 200',
-        low: 125,
-        high: 200,
-        criticalHigh: 260,
-        explanation: 'Total cholesterol is the total amount of cholesterol in your bloodstream.',
-        clinicalSignificance: 'High levels increase long-term risk of plaque buildup in blood vessels.'
+        defaultUnit: 'mg/dL',
+        explanation: 'Measures total cholesterol circulating in blood.'
       },
       {
         name: 'Triglycerides',
         category: 'Lipid Profile',
         regex: /(?:triglycerides|tg)[\s:=]+([0-9]+\.?[0-9]*)\s*(mg\/dl)?/i,
-        unit: 'mg/dL',
-        normalRange: '50 - 150',
-        low: 50,
-        high: 150,
-        criticalHigh: 300,
-        explanation: 'Triglycerides are a type of fat found in blood, stored from unused calories.',
-        clinicalSignificance: 'Elevated triglycerides are linked to metabolic syndrome and cardiovascular stress.'
+        defaultUnit: 'mg/dL',
+        explanation: 'Measures blood triglycerides (fats).'
       },
       {
         name: '25-Hydroxy Vitamin D3',
         category: 'Vitamins & Minerals',
-        regex: /(?:vitamin[\s-]*d3?|25[\s-]*hydroxy[\s-]*vitamin[\s-]*d)[\s:=]+([0-9]+\.?[0-9]*)\s*(ng\/ml)?/i,
-        unit: 'ng/mL',
-        normalRange: '30.0 - 100.0',
-        low: 30.0,
-        high: 100.0,
-        criticalLow: 12.0,
-        explanation: 'Vitamin D is essential for calcium absorption, bone strength, and immune regulation.',
-        clinicalSignificance: 'Deficiency causes bone aches, muscle fatigue, and increased risk of osteopenia.'
+        regex: /(?:25[\s-]*hydroxy[\s-]*vitamin[\s-]*d3?|vitamin[\s-]*d3?)[\s:=]+([0-9]+\.?[0-9]*)\s*(ng\/ml|nmol\/l)?/i,
+        defaultUnit: 'ng/mL',
+        explanation: 'Measures Vitamin D levels important for bone health and calcium regulation.'
       },
       {
         name: 'Vitamin B12',
         category: 'Vitamins & Minerals',
         regex: /(?:vitamin[\s-]*b12|cobalamin)[\s:=]+([0-9]+\.?[0-9]*)\s*(pg\/ml)?/i,
-        unit: 'pg/mL',
-        normalRange: '211 - 911',
-        low: 211,
-        high: 911,
-        criticalLow: 150,
-        explanation: 'Vitamin B12 is crucial for nerve tissue health, brain function, and red blood cells.',
-        clinicalSignificance: 'Deficiency can cause numbness or tingling in extremities, fatigue, and memory fog.'
+        defaultUnit: 'pg/mL',
+        explanation: 'Measures Vitamin B12 essential for nerve and blood cell function.'
       },
       {
         name: 'Serum Creatinine',
         category: 'Kidney Function',
         regex: /(?:serum creatinine|creatinine)[\s:=]+([0-9]+\.?[0-9]*)\s*(mg\/dl)?/i,
-        unit: 'mg/dL',
-        normalRange: '0.6 - 1.2',
-        low: 0.6,
-        high: 1.2,
-        criticalHigh: 2.5,
-        explanation: 'Creatinine is a waste product filtered from the blood by healthy kidneys.',
-        clinicalSignificance: 'Elevated levels may signal reduced kidney filtration efficiency.'
+        defaultUnit: 'mg/dL',
+        explanation: 'Measures a waste byproduct filtered by the kidneys.'
       },
       {
         name: 'Total Leukocyte Count (WBC)',
         category: 'Complete Blood Count',
-        regex: /(?:total leukocyte count|wbc|wbc count)[\s:=]+([0-9,]+)\s*(cells\/mcl|\/mcl)?/i,
-        unit: 'cells/mcL',
-        normalRange: '4,000 - 11,000',
-        low: 4000,
-        high: 11000,
-        criticalHigh: 20000,
-        explanation: 'White blood cells are the frontline defense of your immune system against infections.',
-        clinicalSignificance: 'Elevated counts suggest active infection or inflammation; low counts suggest immune suppression.'
+        regex: /(?:total leukocyte count|wbc count|wbc)[\s:=]+([0-9,]+)\s*(cells\/mcl|\/mcl|\/ul)?/i,
+        defaultUnit: 'cells/mcL',
+        explanation: 'Measures white blood cells involved in immune defense.'
       },
       {
         name: 'Platelet Count',
         category: 'Complete Blood Count',
-        regex: /(?:platelet count|platelets)[\s:=]+([0-9,]+)\s*(cells\/mcl|\/mcl)?/i,
-        unit: 'cells/mcL',
-        normalRange: '150,000 - 450,000',
-        low: 150000,
-        high: 450000,
-        criticalLow: 50000,
-        explanation: 'Platelets are essential blood cells that form clots to prevent excessive bleeding.',
-        clinicalSignificance: 'Normal clotting capability.'
+        regex: /(?:platelet count|platelets)[\s:=]+([0-9,]+)\s*(cells\/mcl|\/mcl|\/ul|lakh\/cumm)?/i,
+        defaultUnit: 'cells/mcL',
+        explanation: 'Measures blood platelets involved in clotting.'
       }
     ];
 
     const extractedBiomarkers = [];
     const nutritionalInsights = [];
 
+    // Extract reference range ONLY if explicitly printed on the same line (e.g., "12.0 - 15.5", "Ref: 70-99", "(30 - 100)")
+    const rangeRegex = /(?:ref(?:erence)?[\s:]*|normal[\s:]*)?\(?([0-9]+\.?[0-9]*)\s*(?:-|to|–)\s*([0-9]+\.?[0-9]*)\)?/i;
+
     for (const def of biomarkerMatchers) {
-      const match = reportText.match(def.regex);
-      if (match && match[1]) {
-        const rawVal = match[1].replace(/,/g, '');
-        const numVal = parseFloat(rawVal);
-        let status = 'Normal';
+      for (const line of lines) {
+        const match = line.match(def.regex);
+        if (match && match[1]) {
+          // Prevent duplicate match for the same biomarker
+          if (extractedBiomarkers.some(b => b.name === def.name)) break;
 
-        if (!isNaN(numVal)) {
-          if (def.criticalLow && numVal <= def.criticalLow) {
-            status = 'Critical';
-          } else if (def.criticalHigh && numVal >= def.criticalHigh) {
-            status = 'Critical';
-          } else if (def.low && numVal < def.low) {
-            status = 'Low';
-          } else if (def.high && numVal > def.high) {
-            status = 'High';
+          const rawVal = match[1].replace(/,/g, '');
+          const numVal = parseFloat(rawVal);
+          const unit = match[2] || def.defaultUnit;
+
+          // Look for printed reference range AFTER the measured value on the same line
+          const remainderAfterMatch = line.slice((match.index || 0) + match[0].length);
+          const rangeMatch = remainderAfterMatch.match(rangeRegex);
+
+          let normalRange = 'Not stated in report';
+          let status = 'Not Determined';
+          let clinicalSignificance = 'No reference range was explicitly detected on this line. Verify against your printed lab report.';
+
+          if (rangeMatch && rangeMatch[1] && rangeMatch[2]) {
+            const minRef = parseFloat(rangeMatch[1].replace(/,/g, ''));
+            const maxRef = parseFloat(rangeMatch[2].replace(/,/g, ''));
+            if (!isNaN(minRef) && !isNaN(maxRef) && maxRef > minRef && !isNaN(numVal)) {
+              normalRange = `${rangeMatch[1]} - ${rangeMatch[2]}`;
+              if (numVal < minRef) {
+                status = numVal < minRef * 0.65 ? 'Critical' : 'Low';
+                clinicalSignificance = `Measured value (${numVal} ${unit}) is below the report's printed reference range (${normalRange}). Discuss with your physician.`;
+              } else if (numVal > maxRef) {
+                status = numVal > maxRef * 1.5 ? 'Critical' : 'High';
+                clinicalSignificance = `Measured value (${numVal} ${unit}) is above the report's printed reference range (${normalRange}). Discuss with your physician.`;
+              } else {
+                status = 'Normal';
+                clinicalSignificance = `Measured value (${numVal} ${unit}) is within the report's printed reference range (${normalRange}).`;
+              }
+            }
           }
-        }
 
-        extractedBiomarkers.push({
-          name: def.name,
-          category: def.category,
-          value: isNaN(numVal) ? match[1] : numVal,
-          unit: def.unit,
-          normalRange: def.normalRange,
-          status,
-          explanation: def.explanation,
-          clinicalSignificance: def.clinicalSignificance
-        });
-
-        // Trigger nutritional guidance if vitamin or iron is low
-        if (def.name.includes('Vitamin D') && (status === 'Low' || status === 'Critical')) {
-          nutritionalInsights.push({
-            nutrient: 'Vitamin D3',
-            status: status === 'Critical' ? 'Deficient' : 'Borderline',
-            deficiencyName: 'Hypovitaminosis D',
-            possibleCauses: ['Limited direct sunlight exposure', 'Dietary insufficiency', 'Reduced cutaneous synthesis'],
-            commonSymptoms: ['Fatigue', 'Bone and lower back discomfort', 'Muscle cramps'],
-            recommendedFoods: ['Fortified milk and plant milks', 'Egg yolks', 'Mushrooms exposed to sunlight', 'Fatty fish'],
-            dietaryTips: 'Aim for 15-20 minutes of morning sunlight. Discuss therapeutic Vitamin D3 supplementation with your doctor.'
+          extractedBiomarkers.push({
+            name: def.name,
+            category: def.category,
+            value: isNaN(numVal) ? match[1] : numVal,
+            unit,
+            normalRange,
+            status,
+            explanation: def.explanation,
+            clinicalSignificance
           });
-        }
 
-        if (def.name.includes('Ferritin') || def.name.includes('Hemoglobin')) {
-          if (status === 'Low' || status === 'Critical') {
-            if (!nutritionalInsights.some(n => n.nutrient === 'Iron')) {
+          // Only add nutritional insight if explicitly measured AND proven Low/Critical against the report's OWN reference range
+          if (def.name.includes('Vitamin D') && (status === 'Low' || status === 'Critical')) {
+            nutritionalInsights.push({
+              nutrient: 'Vitamin D3',
+              status: status === 'Critical' ? 'Deficient' : 'Borderline',
+              deficiencyName: 'Low Vitamin D3 (Below Report Reference Range)',
+              possibleCauses: ['Limited sunlight exposure', 'Dietary insufficiency'],
+              commonSymptoms: ['Fatigue', 'Bone or muscle discomfort'],
+              recommendedFoods: ['Fortified milk', 'Egg yolks', 'Sunlight-exposed mushrooms'],
+              dietaryTips: 'Value fell below your printed lab reference range. Discuss safe supplementation with your physician.'
+            });
+          }
+
+          if ((def.name.includes('Ferritin') || def.name.includes('Hemoglobin')) && (status === 'Low' || status === 'Critical')) {
+            if (!nutritionalInsights.some(n => n.nutrient.includes('Iron'))) {
               nutritionalInsights.push({
-                nutrient: 'Iron & Hemoglobin',
-                status: 'Deficient',
-                deficiencyName: 'Microcytic Iron-Deficiency Anemia',
-                possibleCauses: ['Inadequate dietary iron intake', 'Poor gut absorption', 'Slow blood loss'],
-                commonSymptoms: ['General exhaustion', 'Cold hands and feet', 'Paleness', 'Shortness of breath on exertion'],
-                recommendedFoods: ['Spinach, beet greens, and moringa leaves', 'Lentils, chickpeas, and beans', 'Jaggery and dates', 'Pomegranate and raisins'],
-                dietaryTips: 'Pair plant iron sources with Vitamin C (such as lemon juice or amla) to multiply iron absorption.'
+                nutrient: 'Iron / Hemoglobin',
+                status: status === 'Critical' ? 'Deficient' : 'Borderline',
+                deficiencyName: 'Low Hemoglobin/Iron Marker (Below Report Reference Range)',
+                possibleCauses: ['Low dietary iron', 'Absorption factors'],
+                commonSymptoms: ['Fatigue', 'Reduced stamina'],
+                recommendedFoods: ['Spinach', 'Lentils and beans', 'Pomegranate', 'Vitamin C-rich citrus'],
+                dietaryTips: 'Value fell below your printed lab reference range. Consult your doctor for proper evaluation.'
               });
             }
           }
@@ -360,22 +328,8 @@ SAFETY RULES:
       }
     }
 
-    // If no markers matched by regex, provide generic summary from text lines
-    if (extractedBiomarkers.length === 0) {
-      extractedBiomarkers.push({
-        name: 'Report General Findings',
-        category: 'Diagnostic Screen',
-        value: 'Analyzed',
-        unit: 'Text',
-        normalRange: 'Standard',
-        status: 'Normal',
-        explanation: 'Clinical laboratory document processed through OCR character scanning.',
-        clinicalSignificance: 'Document text indexed. Please consult with your physician for individual biomarker diagnosis.'
-      });
-    }
-
     const normalCount = extractedBiomarkers.filter(b => b.status === 'Normal').length;
-    const abnormalCount = extractedBiomarkers.filter(b => b.status !== 'Normal').length;
+    const abnormalCount = extractedBiomarkers.filter(b => b.status === 'Low' || b.status === 'High' || b.status === 'Critical').length;
     const hasCritical = extractedBiomarkers.some(b => b.status === 'Critical');
 
     let riskAssessment = 'Low Risk';
@@ -385,43 +339,31 @@ SAFETY RULES:
       riskAssessment = 'Moderate Risk';
     }
 
-    let overallHealthSummary = `The medical report has been processed. ${extractedBiomarkers.length} laboratory parameters were extracted. `;
-    if (abnormalCount > 0) {
-      overallHealthSummary += `There are ${abnormalCount} parameter(s) falling outside standard reference ranges requiring clinical review.`;
-    } else {
-      overallHealthSummary += 'All extracted parameters appear to be within stable biological reference ranges.';
-    }
-
-    let recommendedSpecialist = 'General Physician';
-    if (lower.includes('glucose') || lower.includes('hba1c') || lower.includes('diabetes')) {
-      recommendedSpecialist = 'Endocrinologist / Diabetologist';
-    } else if (lower.includes('cholesterol') || lower.includes('lipid') || lower.includes('cardio')) {
-      recommendedSpecialist = 'Cardiologist / Internal Medicine';
-    } else if (lower.includes('creatinine') || lower.includes('urea') || lower.includes('kidney')) {
-      recommendedSpecialist = 'Nephrologist';
-    }
+    const overallHealthSummary = extractedBiomarkers.length > 0
+      ? `OCR extracted ${extractedBiomarkers.length} parameter(s) directly from your document. Gemini AI clinical interpretation is currently unavailable (${fallbackReason}); therefore, automated synthesis was not performed.`
+      : `Document OCR completed, but no structured numeric biomarker lines matched standard patterns. Gemini AI is currently unavailable (${fallbackReason}). Review the extracted OCR text preview or consult your physician directly.`;
 
     return {
-      reportType: context.reportType || 'Comprehensive Diagnostic Panel',
+      reportType: context.reportType || 'OCR Extracted Document',
       overallHealthSummary,
       riskAssessment,
       biomarkers: extractedBiomarkers,
       normalCount,
       abnormalCount,
       nutritionalInsights,
-      recommendedSpecialist,
+      recommendedSpecialist: 'General Physician',
       suggestedQuestionsForDoctor: [
-        'Do any of the out-of-range values require immediate therapeutic intervention or prescription adjustments?',
-        'Would you recommend repeat laboratory testing in 4 to 8 weeks to track progress?',
-        'Are there specific dietary or lifestyle modifications I should prioritize based on these findings?'
+        'Can you interpret these measured laboratory values alongside my clinical history?',
+        'Are any values without printed reference ranges concerning for my age and profile?'
       ],
       actionableFollowUps: [
-        'Share this digital analysis summary with your consulting doctor during your next appointment.',
-        'Maintain daily hydration and record any recurrent physical symptoms.',
-        'Schedule follow-up appointment if any parameters are marked Critical or Borderline.'
+        'Share the original laboratory printout with your treating physician.',
+        'Configure a valid GEMINI_API_KEY on the backend to enable full AI plain-language interpretation.'
       ],
+      aiAvailable: false,
+      aiStatusMessage: `AI analysis unavailable (${fallbackReason}). Showing direct OCR-extracted values only.`,
       medicalDisclaimer: MANDATORY_DISCLAIMER,
-      geminiModelUsed: 'Clinical Rule-Based Fallback Engine'
+      geminiModelUsed: 'OCR Only (AI Unavailable)'
     };
   }
 

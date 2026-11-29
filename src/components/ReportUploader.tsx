@@ -1,18 +1,35 @@
 "use client";
 
 import React, { useState } from "react";
-import { UploadCloud, FileText, CheckCircle2, Sparkles, AlertCircle, RefreshCw } from "lucide-react";
+import { FamilyMember } from "@/types";
+import { UploadCloud, Sparkles, AlertCircle, RefreshCw, ShieldCheck, User } from "lucide-react";
 
 interface ReportUploaderProps {
-  onAnalyze: (payload: { sampleId?: string; reportText?: string; fileName?: string; file?: File }) => void;
+  onAnalyze: (payload: {
+    reportText?: string;
+    fileName?: string;
+    file?: File;
+    memberId?: string;
+    userConsent: boolean;
+  }) => void;
   isAnalyzing: boolean;
+  familyMembers?: FamilyMember[];
 }
 
-export default function ReportUploader({ onAnalyze, isAnalyzing }: ReportUploaderProps) {
+const MAX_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
+const ALLOWED_EXTS = [".pdf", ".jpg", ".jpeg", ".png"];
+
+export default function ReportUploader({
+  onAnalyze,
+  isAnalyzing,
+  familyMembers = [],
+}: ReportUploaderProps) {
   const [dragActive, setDragActive] = useState<boolean>(false);
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [rawText, setRawText] = useState<string>("");
   const [showRawTextInput, setShowRawTextInput] = useState<boolean>(false);
+  const [selectedMemberId, setSelectedMemberId] = useState<string>("");
+  const [consentChecked, setConsentChecked] = useState<boolean>(false);
+  const [validationError, setValidationError] = useState<string | null>(null);
 
   const handleDrag = (e: React.DragEvent) => {
     e.preventDefault();
@@ -34,35 +51,64 @@ export default function ReportUploader({ onAnalyze, isAnalyzing }: ReportUploade
   };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files[0]) {
-      handleFileSelected(e.target.files[0]);
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (file) {
+      handleFileSelected(file);
     }
   };
 
   const handleFileSelected = (file: File) => {
-    setSelectedFile(file);
+    setValidationError(null);
+
+    if (!consentChecked) {
+      setValidationError("Please confirm patient consent below before uploading a medical document.");
+      return;
+    }
+
+    const fileNameLower = file.name.toLowerCase();
+    const hasValidExt = ALLOWED_EXTS.some((ext) => fileNameLower.endsWith(ext));
+    if (!hasValidExt) {
+      setValidationError("Unsupported file format. Please upload a PDF, JPG, JPEG, or PNG medical report.");
+      return;
+    }
+
+    if (file.size > MAX_SIZE_BYTES) {
+      setValidationError("File size exceeds the 10 MB limit. Please upload a smaller scan.");
+      return;
+    }
+
+    if (file.size === 0) {
+      setValidationError("The selected file is empty.");
+      return;
+    }
+
     onAnalyze({
       file,
       fileName: file.name,
-      reportText: `Document: ${file.name} selected for automated OCR and AI clinical analysis.`,
+      memberId: selectedMemberId || undefined,
+      userConsent: consentChecked,
     });
-  };
-
-  const handleSampleClick = (sampleId: string) => {
-    onAnalyze({ sampleId });
   };
 
   const handleRawTextSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    setValidationError(null);
+    if (!consentChecked) {
+      setValidationError("Please confirm patient consent before analyzing medical values.");
+      return;
+    }
     if (!rawText.trim()) return;
     onAnalyze({
-      reportText: rawText,
-      fileName: "Pasted_Clinical_Report.txt",
+      reportText: rawText.trim(),
+      fileName: "Pasted_Lab_Report.txt",
+      memberId: selectedMemberId || undefined,
+      userConsent: consentChecked,
     });
   };
 
   return (
-    <div className="bg-white rounded-3xl border border-slate-200/90 shadow-xs p-6 space-y-6">
+    <div className="bg-white rounded-3xl border border-slate-200/90 shadow-xs p-6 space-y-5">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <div>
           <h3 className="text-lg font-bold text-slate-900 flex items-center space-x-2">
@@ -70,17 +116,70 @@ export default function ReportUploader({ onAnalyze, isAnalyzing }: ReportUploade
             <span>Upload Medical Document or Lab Report</span>
           </h3>
           <p className="text-xs text-slate-500">
-            Supports PDF, JPG, PNG blood tests, thyroid reports, lipid panels, and discharge summaries.
+            Supports PDF, JPG, JPEG, and PNG blood tests, thyroid panels, lipid profiles, and discharge summaries.
           </p>
         </div>
 
         <button
-          onClick={() => setShowRawTextInput(!showRawTextInput)}
+          type="button"
+          onClick={() => {
+            setShowRawTextInput(!showRawTextInput);
+            setValidationError(null);
+          }}
           className="text-xs font-semibold text-teal-700 hover:text-teal-800 self-start sm:self-auto"
         >
-          {showRawTextInput ? "Use File Upload Instead" : "Or Paste Test Values Directly"}
+          {showRawTextInput ? "Use File Upload Instead" : "Or Paste Lab Text Directly"}
         </button>
       </div>
+
+      {/* Family Member Selector & Privacy Consent */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 rounded-2xl bg-slate-50 border border-slate-200/80">
+        <div>
+          <label className="text-xs font-bold text-slate-700 flex items-center space-x-1.5 mb-1.5">
+            <User className="w-3.5 h-3.5 text-teal-600" />
+            <span>Patient Profile (Optional — defaults to Self)</span>
+          </label>
+          <select
+            value={selectedMemberId}
+            onChange={(e) => setSelectedMemberId(e.target.value)}
+            className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-slate-800 text-xs font-semibold focus:ring-2 focus:ring-teal-500"
+          >
+            <option value="">My Own Profile (Self)</option>
+            {familyMembers.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name} ({m.relationship}{m.age ? `, ${m.age} yrs` : ""})
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="flex items-start space-x-2.5 pt-1 md:pt-5">
+          <input
+            id="report-ai-consent"
+            type="checkbox"
+            checked={consentChecked}
+            onChange={(e) => {
+              setConsentChecked(e.target.checked);
+              if (e.target.checked) setValidationError(null);
+            }}
+            className="mt-0.5 w-4 h-4 rounded-sm border-slate-300 text-teal-600 accent-teal-600 cursor-pointer shrink-0"
+          />
+          <label htmlFor="report-ai-consent" className="text-xs text-slate-700 leading-snug cursor-pointer">
+            <span className="font-bold text-slate-900 flex items-center space-x-1">
+              <ShieldCheck className="w-3.5 h-3.5 text-teal-600 inline mr-1" />
+              Patient Privacy Consent:
+            </span>
+            I consent to secure OCR text extraction and educational AI explanation of this medical report.
+          </label>
+        </div>
+      </div>
+
+      {validationError && (
+        <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold flex items-center space-x-2">
+          <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+          <span>{validationError}</span>
+        </div>
+      )}
 
       {!showRawTextInput ? (
         /* Drag & Drop Box */
@@ -97,10 +196,11 @@ export default function ReportUploader({ onAnalyze, isAnalyzing }: ReportUploade
         >
           <input
             type="file"
-            accept=".pdf,.png,.jpg,.jpeg"
+            accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"
             onChange={handleFileChange}
+            disabled={isAnalyzing}
             id="file-upload-input"
-            className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+            className="absolute inset-0 w-full h-full opacity-0 cursor-pointer disabled:cursor-not-allowed"
           />
 
           <div className="flex flex-col items-center justify-center space-y-3">
@@ -114,10 +214,12 @@ export default function ReportUploader({ onAnalyze, isAnalyzing }: ReportUploade
 
             <div>
               <p className="text-sm font-bold text-slate-800">
-                {isAnalyzing ? "Processing & running OCR biomarker extraction..." : "Click to upload or drag & drop report here"}
+                {isAnalyzing
+                  ? "Uploading, running OCR extraction & analyzing..."
+                  : "Click to upload or drag & drop medical report"}
               </p>
               <p className="text-xs text-slate-500 mt-1">
-                PDF, JPG or PNG (Max 10 MB). 100% private & client-analyzed.
+                PDF, JPG, JPEG or PNG (Max 10 MB). Stored privately outside public web root.
               </p>
             </div>
           </div>
@@ -129,7 +231,7 @@ export default function ReportUploader({ onAnalyze, isAnalyzing }: ReportUploade
             rows={4}
             value={rawText}
             onChange={(e) => setRawText(e.target.value)}
-            placeholder="Paste your lab values here. Example: Hemoglobin 10.8 g/dL, Vitamin D 14 ng/mL, Fasting Blood Sugar 155 mg/dL, HbA1c 7.6 %, LDL Cholesterol 145 mg/dL..."
+            placeholder="Paste lab test lines including reference ranges (e.g. Hemoglobin: 14.2 g/dL (13.0 - 17.0), Fasting Glucose: 92 mg/dL (70 - 99))..."
             className="w-full p-4 rounded-xl border border-slate-300 bg-slate-50 text-slate-900 text-sm focus:ring-2 focus:ring-teal-500"
           />
           <button
@@ -137,60 +239,10 @@ export default function ReportUploader({ onAnalyze, isAnalyzing }: ReportUploade
             disabled={isAnalyzing || !rawText.trim()}
             className="px-5 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs shadow-xs disabled:opacity-50"
           >
-            {isAnalyzing ? "Analyzing Text..." : "Extract & Explain Biomarkers"}
+            {isAnalyzing ? "Analyzing Values..." : "Extract & Explain Values"}
           </button>
         </form>
       )}
-
-      {/* One-Click Pre-loaded Clinical Samples */}
-      <div className="pt-2 border-t border-slate-100">
-        <span className="text-xs font-bold uppercase tracking-wider text-slate-500 block mb-2.5">
-          🚀 Instant Demo: Try Pre-Analyzed Real Lab Reports
-        </span>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <button
-            type="button"
-            onClick={() => handleSampleClick("rep-001")}
-            disabled={isAnalyzing}
-            className="p-3.5 rounded-2xl border border-slate-200 bg-white hover:bg-teal-50/50 hover:border-teal-300 text-left transition-all flex items-start space-x-3 group"
-          >
-            <div className="w-9 h-9 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center shrink-0">
-              <FileText className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="flex items-center space-x-2">
-                <span className="text-xs font-bold text-slate-900 group-hover:text-teal-700">
-                  Sample 1: Vitamin D & Anemia Screen
-                </span>
-              </div>
-              <p className="text-[11px] text-slate-500 mt-0.5">
-                Low Hemoglobin (10.2), Severe Vitamin D3 (11.8), Low B12
-              </p>
-            </div>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleSampleClick("rep-002")}
-            disabled={isAnalyzing}
-            className="p-3.5 rounded-2xl border border-slate-200 bg-white hover:bg-teal-50/50 hover:border-teal-300 text-left transition-all flex items-start space-x-3 group"
-          >
-            <div className="w-9 h-9 rounded-xl bg-rose-100 text-rose-800 flex items-center justify-center shrink-0">
-              <FileText className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="flex items-center space-x-2">
-                <span className="text-xs font-bold text-slate-900 group-hover:text-teal-700">
-                  Sample 2: Diabetic & Lipid Risk Profile
-                </span>
-              </div>
-              <p className="text-[11px] text-slate-500 mt-0.5">
-                HbA1c 7.6%, High Fasting Glucose (148), High LDL (142)
-              </p>
-            </div>
-          </button>
-        </div>
-      </div>
     </div>
   );
 }

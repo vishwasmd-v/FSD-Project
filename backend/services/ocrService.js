@@ -23,6 +23,36 @@ try {
 
 class OCRService {
   /**
+   * Validates magic bytes of uploaded PDF or image files to reject corrupted/disguised payloads
+   */
+  validateSignature(filePath, ext) {
+    try {
+      const fd = fs.openSync(filePath, 'r');
+      const buffer = Buffer.alloc(12);
+      const bytesRead = fs.readSync(fd, buffer, 0, 12, 0);
+      fs.closeSync(fd);
+
+      if (bytesRead < 4) return false;
+
+      if (ext === '.pdf') {
+        return buffer.toString('ascii', 0, 4) === '%PDF';
+      }
+      if (ext === '.png') {
+        return buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4E && buffer[3] === 0x47;
+      }
+      if (ext === '.jpg' || ext === '.jpeg') {
+        return buffer[0] === 0xFF && buffer[1] === 0xD8 && buffer[2] === 0xFF;
+      }
+      if (ext === '.webp') {
+        return buffer.toString('ascii', 0, 4) === 'RIFF' && buffer.toString('ascii', 8, 12) === 'WEBP';
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /**
    * Extracts text from uploaded medical file based on MIME type or extension
    * @param {string} filePath - Absolute path to uploaded document
    * @param {string} mimeType - Document MIME type
@@ -42,27 +72,47 @@ class OCRService {
     const isPdf = mimeType === 'application/pdf' || ext === '.pdf';
     const isImage = mimeType.startsWith('image/') || ['.png', '.jpg', '.jpeg', '.webp'].includes(ext);
 
+    if ((isPdf || isImage) && !this.validateSignature(filePath, ext)) {
+      return {
+        success: false,
+        text: '',
+        method: 'invalid-signature',
+        error: 'The uploaded file appears corrupted or does not match a valid PDF/image format.'
+      };
+    }
+
     try {
+      let result;
       if (isPdf) {
-        return await this.extractFromPdf(filePath);
+        result = await this.extractFromPdf(filePath);
       } else if (isImage) {
-        return await this.extractFromImage(filePath);
+        result = await this.extractFromImage(filePath);
       } else {
-        // Attempt text read fallback
-        const rawContent = fs.readFileSync(filePath, 'utf8');
         return {
-          success: true,
-          text: this.cleanText(rawContent),
-          method: 'raw-text'
+          success: false,
+          text: '',
+          method: 'unsupported',
+          error: 'Unsupported document format. Please upload PDF, JPG, JPEG, or PNG.'
         };
       }
+
+      if (!result.text || result.text.trim().length < 8) {
+        return {
+          success: false,
+          text: '',
+          method: result.method,
+          error: 'Unable to read this report. Please upload a clearer document.'
+        };
+      }
+
+      return result;
     } catch (err) {
-      console.error(`OCR Extraction Error [${filePath}]:`, err.message);
+      console.error(`OCR Extraction Error [${path.basename(filePath)}]:`, err.message);
       return {
         success: false,
         text: '',
         method: 'failed',
-        error: err.message
+        error: 'Unable to read this report. Please upload a clearer document.'
       };
     }
   }

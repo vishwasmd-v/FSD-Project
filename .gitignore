@@ -32,6 +32,9 @@ backend/.env
 backend/uploads/
 uploads/
 
+# tesseract ocr model cache
+*.traineddata
+
 # vercel
 .vercel
 

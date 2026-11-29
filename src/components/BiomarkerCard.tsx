@@ -37,6 +37,12 @@ export default function BiomarkerCard({ biomarker }: BiomarkerCardProps) {
           icon: <AlertOctagon className="w-4 h-4 text-rose-600" />,
           label: "Attention Needed (Critical)",
         };
+      case "Not Determined":
+        return {
+          bg: "bg-slate-100 border-slate-300 text-slate-700",
+          icon: <HelpCircle className="w-4 h-4 text-slate-500" />,
+          label: "Range Not Stated",
+        };
       default:
         return {
           bg: "bg-slate-50 border-slate-200 text-slate-800",
@@ -52,7 +58,7 @@ export default function BiomarkerCard({ biomarker }: BiomarkerCardProps) {
     <div className={`rounded-2xl border transition-all duration-150 p-4 ${
       biomarker.status === "Critical"
         ? "border-rose-200 bg-rose-50/30"
-        : biomarker.status !== "Normal"
+        : biomarker.status === "Low" || biomarker.status === "High"
         ? "border-amber-200 bg-amber-50/20"
         : "border-slate-200 bg-white"
     }`}>

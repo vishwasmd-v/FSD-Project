@@ -87,7 +87,7 @@ export default function Home() {
               </div>
               <div className="flex items-center justify-center space-x-1.5">
                 <CheckCircle2 className="w-4 h-4 text-teal-600" />
-                <span>Verified Patient Reviews</span>
+                <span>Verified Hospital Directory</span>
               </div>
               <div className="flex items-center justify-center space-x-1.5">
                 <CheckCircle2 className="w-4 h-4 text-teal-600" />
@@ -95,7 +95,7 @@ export default function Home() {
               </div>
               <div className="flex items-center justify-center space-x-1.5">
                 <CheckCircle2 className="w-4 h-4 text-teal-600" />
-                <span>OCR AI Explanations</span>
+                <span>OCR Lab Extraction</span>
               </div>
             </div>
 
@@ -182,7 +182,7 @@ export default function Home() {
               <div className="space-y-2.5 text-xs text-slate-600 border-t border-slate-100 pt-4">
                 <div className="flex items-start space-x-2">
                   <Bell className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                  <span>Automated 24-hour & 2-hour SMS/app appointment reminders</span>
+                  <span>In-app 24-hour &amp; 2-hour caregiver reminder schedules</span>
                 </div>
                 <div className="flex items-start space-x-2">
                   <HeartHandshake className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
@@ -265,20 +265,20 @@ export default function Home() {
               Ready to experience transparent healthcare?
             </h3>
             <p className="text-sm text-slate-300 leading-relaxed">
-              Test out our pre-loaded real-world clinical reports, simulate procedure costs across community and super-specialty hospitals, or schedule an elderly checkup.
+              Explore real hospitals across Bengaluru and Mysuru, organize family health profiles and prescriptions, or upload lab documents for transparent OCR analysis.
             </p>
             <div className="pt-3 flex flex-wrap gap-3">
               <Link
                 href="/hospitals"
                 className="px-5 py-2.5 rounded-xl bg-teal-500 hover:bg-teal-400 text-slate-900 font-bold text-sm shadow-sm transition-colors"
               >
-                Test Hospital Estimator
+                Explore Hospital Finder
               </Link>
               <Link
                 href="/report-analyzer"
                 className="px-5 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold text-sm border border-white/20 transition-colors"
               >
-                Test Sample Lab Report
+                Upload Lab Report
               </Link>
             </div>
           </div>

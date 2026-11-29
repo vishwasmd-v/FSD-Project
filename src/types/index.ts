@@ -22,27 +22,29 @@ export interface HospitalReview {
 export interface Hospital {
   id: string;
   name: string;
-  tagline: string;
+  tagline: string | null;
   city: string;
   locality: string;
-  address: string;
-  distanceKm: number;
-  rating: number;
-  reviewCount: number;
-  budgetTier: BudgetTier;
+  address: string | null;
+  distanceKm: number | null;
+  rating: number | null;
+  reviewCount: number | null;
+  budgetTier: BudgetTier | 'Unverified';
   specialties: string[];
   facilities: string[];
   cashlessInsurance: boolean;
   emergency24x7: boolean;
-  icuBedsAvailable: number;
-  generalBedsAvailable: number;
-  consultationFee: number;
+  icuBedsAvailable: number | null;
+  generalBedsAvailable: number | null;
+  consultationFee: number | null;
   treatmentCosts: Record<string, TreatmentCost>;
   reviews: HospitalReview[];
-  phone: string;
-  emergencyPhone: string;
+  phone: string | null;
+  emergencyPhone: string | null;
   image: string;
   accreditations: string[]; // e.g. NABH, JCI, NABL
+  verificationStatus?: string;
+  dataSource?: string;
 }
 
 export interface FamilyMember {
@@ -99,7 +101,7 @@ export interface Prescription {
   notes: string;
 }
 
-export type BiomarkerStatus = 'Normal' | 'Low' | 'High' | 'Critical';
+export type BiomarkerStatus = 'Normal' | 'Low' | 'High' | 'Critical' | 'Not Determined';
 
 export interface Biomarker {
   name: string;
@@ -140,4 +142,7 @@ export interface ReportAnalysisResult {
   suggestedQuestionsForDoctor: string[];
   actionableFollowUps: string[];
   medicalDisclaimer: string;
+  aiAvailable?: boolean;
+  aiStatusMessage?: string;
+  extracted_text_preview?: string;
 }

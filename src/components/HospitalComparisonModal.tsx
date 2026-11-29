@@ -91,35 +91,51 @@ export default function HospitalComparisonModal({
                         ? "bg-emerald-100 text-emerald-800"
                         : hosp.budgetTier === "Moderate"
                         ? "bg-sky-100 text-sky-800"
-                        : "bg-purple-100 text-purple-800"
+                        : hosp.budgetTier === "Premium"
+                        ? "bg-purple-100 text-purple-800"
+                        : "bg-amber-100 text-amber-800"
                     }`}
                   >
-                    {hosp.budgetTier}
+                    {hosp.budgetTier === "Unverified" ? "Price Unverified" : hosp.budgetTier}
                   </span>
                 </div>
 
                 {/* Rating */}
                 <div className="h-10 flex items-center space-x-1.5">
-                  <Star className="w-4 h-4 fill-amber-400 text-amber-400" />
-                  <span className="font-bold text-slate-900">{hosp.rating}</span>
-                  <span className="text-xs text-slate-500">({hosp.reviewCount})</span>
+                  <Star className={`w-4 h-4 ${hosp.rating ? "fill-amber-400 text-amber-400" : "text-slate-300"}`} />
+                  {hosp.rating ? (
+                    <>
+                      <span className="font-bold text-slate-900">{hosp.rating}</span>
+                      <span className="text-xs text-slate-500">({hosp.reviewCount || 0})</span>
+                    </>
+                  ) : (
+                    <span className="text-xs text-slate-500 font-medium">Unverified</span>
+                  )}
                 </div>
 
                 {/* Consultation Fee */}
-                <div className="h-10 flex items-center font-bold text-slate-900 text-base">
-                  {formatCurrency(hosp.consultationFee)}
+                <div className="h-10 flex items-center font-bold text-slate-900 text-xs">
+                  {hosp.consultationFee !== null
+                    ? formatCurrency(hosp.consultationFee)
+                    : "Price not available – Contact hospital"}
                 </div>
 
                 {/* Distance & Locality */}
                 <div className="h-10 flex items-center text-xs text-slate-700">
                   <MapPin className="w-3.5 h-3.5 text-slate-400 mr-1 shrink-0" />
-                  <span>{hosp.distanceKm} km ({hosp.locality})</span>
+                  <span>
+                    {hosp.distanceKm !== null ? `${hosp.distanceKm} km ` : ""}({hosp.locality})
+                  </span>
                 </div>
 
                 {/* Available Beds */}
                 <div className="h-10 flex items-center text-xs text-teal-800 font-semibold">
                   <Bed className="w-3.5 h-3.5 mr-1 text-teal-600" />
-                  <span>{hosp.icuBedsAvailable} ICU / {hosp.generalBedsAvailable} Gen</span>
+                  <span>
+                    {hosp.icuBedsAvailable !== null
+                      ? `${hosp.icuBedsAvailable} ICU / ${hosp.generalBedsAvailable ?? "?"} Gen`
+                      : "Unverified"}
+                  </span>
                 </div>
 
                 {/* Cashless */}
@@ -147,14 +163,18 @@ export default function HospitalComparisonModal({
 
                 {/* Accreditations */}
                 <div className="h-16 flex flex-wrap gap-1 items-center">
-                  {hosp.accreditations.map((acc) => (
-                    <span
-                      key={acc}
-                      className="px-2 py-0.5 bg-white border border-slate-200 rounded text-[11px] font-medium text-slate-700"
-                    >
-                      {acc}
-                    </span>
-                  ))}
+                  {hosp.accreditations.length > 0 ? (
+                    hosp.accreditations.map((acc) => (
+                      <span
+                        key={acc}
+                        className="px-2 py-0.5 bg-white border border-slate-200 rounded text-[11px] font-medium text-slate-700"
+                      >
+                        {acc}
+                      </span>
+                    ))
+                  ) : (
+                    <span className="text-xs text-slate-400">Pending verification</span>
+                  )}
                 </div>
 
                 {/* Action */}

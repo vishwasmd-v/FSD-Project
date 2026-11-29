@@ -1,67 +1,142 @@
 "use client";
 
-import React, { useState } from "react";
-import { ReportAnalysisResult } from "@/types";
-import { sampleReports } from "@/data/sampleReportsData";
+import React, { useState, useEffect } from "react";
+import { FamilyMember, ReportAnalysisResult } from "@/types";
 import ReportUploader from "@/components/ReportUploader";
 import BiomarkerCard from "@/components/BiomarkerCard";
 import NutritionalGuidanceCard from "@/components/NutritionalGuidanceCard";
-import { 
-  FileText, 
-  Sparkles, 
-  ShieldAlert, 
-  CheckCircle2, 
-  AlertTriangle, 
-  AlertOctagon, 
-  Stethoscope, 
-  HelpCircle, 
-  ListOrdered, 
-  Printer, 
-  Share2,
-  CalendarCheck
+import {
+  FileText,
+  Sparkles,
+  ShieldAlert,
+  CheckCircle2,
+  AlertTriangle,
+  AlertOctagon,
+  Stethoscope,
+  HelpCircle,
+  ListOrdered,
+  CalendarCheck,
+  Lock,
+  Trash2,
+  AlertCircle,
+  History,
 } from "lucide-react";
 import Link from "next/link";
-import { reportsApi } from "@/lib/api";
+import { familyApi, getStoredToken, reportsApi } from "@/lib/api";
 
 export default function ReportAnalyzerPage() {
-  const [currentReport, setCurrentReport] = useState<ReportAnalysisResult | null>(sampleReports[0]);
+  const [currentReport, setCurrentReport] = useState<ReportAnalysisResult | null>(null);
+  const [savedReports, setSavedReports] = useState<ReportAnalysisResult[]>([]);
+  const [familyMembers, setFamilyMembers] = useState<FamilyMember[]>([]);
   const [isAnalyzing, setIsAnalyzing] = useState<boolean>(false);
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
+  const [isLoadingInitial, setIsLoadingInitial] = useState<boolean>(true);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [filterCategory, setFilterCategory] = useState<string>("All");
 
-  const handleAnalyze = async (payload: { sampleId?: string; reportText?: string; fileName?: string; file?: File }) => {
+  useEffect(() => {
+    async function loadUserContext() {
+      const token = getStoredToken();
+      if (!token) {
+        setIsAuthenticated(false);
+        setIsLoadingInitial(false);
+        return;
+      }
+
+      setIsAuthenticated(true);
+      try {
+        const [famRes, repRes] = await Promise.allSettled([
+          familyApi.getFamilyMembers(),
+          reportsApi.getReports(),
+        ]);
+
+        if (famRes.status === "fulfilled" && famRes.value?.success) {
+          setFamilyMembers(famRes.value.data || []);
+        }
+        if (repRes.status === "fulfilled" && repRes.value?.success) {
+          const list = repRes.value.data || [];
+          setSavedReports(list);
+          if (list.length > 0) {
+            setCurrentReport(list[0]);
+          }
+        }
+      } catch (_) {
+        // Keep clean empty state
+      } finally {
+        setIsLoadingInitial(false);
+      }
+    }
+    loadUserContext();
+  }, []);
+
+  const handleAnalyze = async (payload: {
+    reportText?: string;
+    fileName?: string;
+    file?: File;
+    memberId?: string;
+    userConsent: boolean;
+  }) => {
     setIsAnalyzing(true);
+    setErrorMessage(null);
     try {
       if (payload.file) {
-        // Upload authentic document to Express backend /api/reports/upload
+        if (!getStoredToken()) {
+          throw new Error("Please sign in to your MediWise account before uploading private medical documents.");
+        }
         const formData = new FormData();
         formData.append("report", payload.file);
-        formData.append("member_id", "1");
-        formData.append("report_type", "Comprehensive Diagnostic Panel");
-        formData.append("user_consent", "true");
+        if (payload.memberId) {
+          formData.append("member_id", payload.memberId);
+        }
+        formData.append("report_type", "Diagnostic Laboratory Report");
+        formData.append("user_consent", String(payload.userConsent));
 
         const res = await reportsApi.uploadReport(formData);
         if (res.success && res.data) {
           setCurrentReport(res.data);
+          setSavedReports((prev) => [res.data, ...prev.filter((r) => r.id !== res.data.id)]);
+          setFilterCategory("All");
           return;
         }
+        throw new Error(res.message || "Failed to upload and analyze medical report.");
       }
 
-      // If sample selected or direct text paste
-      const response = await fetch("/api/analyze-report", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      const data = await response.json();
-      if (data.success && data.report) {
-        setCurrentReport(data.report);
+      if (payload.reportText) {
+        const response = await fetch("/api/analyze-report", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const data = await response.json();
+        if (!response.ok || !data.success) {
+          throw new Error(data.message || "Failed to analyze report text.");
+        }
+        if (data.report) {
+          setCurrentReport(data.report);
+          setFilterCategory("All");
+        }
       }
-    } catch (err) {
-      console.error("Error analyzing report:", err);
-      // Fallback gracefully to sample report
-      setCurrentReport(sampleReports[0]);
+    } catch (err: any) {
+      setErrorMessage(
+        err?.message || "Unable to read or process this report. Please upload a clearer document."
+      );
+      setCurrentReport(null);
     } finally {
       setIsAnalyzing(false);
+    }
+  };
+
+  const handleDeleteReport = async (reportId: string) => {
+    if (!confirm("Permanently delete this medical report and its analysis from secure storage?")) return;
+    try {
+      await reportsApi.deleteReport(reportId);
+      const remaining = savedReports.filter((r) => r.id !== reportId);
+      setSavedReports(remaining);
+      if (currentReport?.id === reportId) {
+        setCurrentReport(remaining[0] || null);
+      }
+    } catch (err: any) {
+      setErrorMessage(err?.message || "Failed to delete medical report.");
     }
   };
 
@@ -102,7 +177,6 @@ export default function ReportAnalyzerPage() {
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-10">
-      
       {/* Header Banner */}
       <div className="bg-gradient-to-r from-teal-950 via-slate-900 to-indigo-950 rounded-3xl p-8 sm:p-10 text-white shadow-xl relative overflow-hidden">
         <div className="max-w-3xl space-y-3 relative z-10">
@@ -114,24 +188,109 @@ export default function ReportAnalyzerPage() {
             Demystify Medical Reports in Simple, Clear Language
           </h1>
           <p className="text-sm text-slate-300 leading-relaxed">
-            Upload your laboratory blood tests, thyroid panels, or lipid profiles. 
-            Our AI extracts clinical values via OCR, highlights normal vs abnormal ranges, 
-            identifies nutritional deficiencies, and prepares actionable questions for your doctor.
+            Upload your laboratory blood tests, thyroid panels, or lipid profiles (PDF, JPG, JPEG, PNG).
+            Our backend extracts printed values via OCR, compares only against your report&apos;s stated intervals, and prepares questions for your doctor.
           </p>
         </div>
       </div>
 
+      {/* Authentication Gate Notice */}
+      {!isLoadingInitial && !isAuthenticated && (
+        <div className="bg-amber-50 border border-amber-200 rounded-3xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start space-x-3">
+            <Lock className="w-6 h-6 text-amber-700 shrink-0 mt-0.5" />
+            <div>
+              <h3 className="text-sm font-bold text-amber-950">Authentication Required for Private Report Uploads</h3>
+              <p className="text-xs text-amber-800 mt-0.5">
+                Medical reports contain sensitive personal health records and are stored privately in MySQL under your encrypted session. Sign in to upload PDF/JPG/PNG files and save your history.
+              </p>
+            </div>
+          </div>
+          <Link
+            href="/login"
+            className="px-5 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold whitespace-nowrap shadow-xs text-center"
+          >
+            Sign In / Register
+          </Link>
+        </div>
+      )}
+
+      {/* Upload Error Banner */}
+      {errorMessage && (
+        <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-900 text-xs font-bold flex items-start space-x-3">
+          <AlertCircle className="w-5 h-5 text-rose-600 shrink-0" />
+          <div>
+            <span className="block text-sm">Report Processing Failed</span>
+            <span className="font-medium text-rose-700">{errorMessage}</span>
+          </div>
+        </div>
+      )}
+
       {/* Upload Component */}
-      <ReportUploader onAnalyze={handleAnalyze} isAnalyzing={isAnalyzing} />
+      <ReportUploader
+        onAnalyze={handleAnalyze}
+        isAnalyzing={isAnalyzing}
+        familyMembers={familyMembers}
+      />
+
+      {/* Saved Reports History Bar */}
+      {savedReports.length > 0 && (
+        <div className="bg-white rounded-3xl border border-slate-200/90 p-5 space-y-3 shadow-xs">
+          <div className="flex items-center space-x-2 text-xs font-bold uppercase tracking-wider text-slate-600">
+            <History className="w-4 h-4 text-teal-600" />
+            <span>Your Saved Medical Reports ({savedReports.length})</span>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {savedReports.map((rep) => (
+              <div
+                key={rep.id}
+                className={`flex items-center space-x-2 px-3 py-2 rounded-xl border text-xs font-semibold transition-all ${
+                  currentReport?.id === rep.id
+                    ? "bg-teal-50 border-teal-400 text-teal-900"
+                    : "bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCurrentReport(rep);
+                    setFilterCategory("All");
+                  }}
+                  className="text-left"
+                >
+                  <span>{rep.fileName}</span>
+                  <span className="text-[10px] text-slate-500 ml-1.5">({rep.uploadDate})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDeleteReport(rep.id)}
+                  title="Delete report"
+                  className="text-slate-400 hover:text-rose-600 p-0.5"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Analysis Result Output */}
-      {currentReport && (
+      {currentReport ? (
         <div className="space-y-8 animate-in fade-in duration-300">
-          
+          {/* AI Availability Notice */}
+          {currentReport.aiAvailable === false && (
+            <div className="p-4 rounded-2xl bg-amber-50 border border-amber-300 text-amber-900 text-xs flex items-start space-x-3">
+              <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+              <div>
+                <span className="font-bold block">AI Interpretation Unavailable — Showing Direct OCR Extraction</span>
+                <span>{currentReport.aiStatusMessage}</span>
+              </div>
+            </div>
+          )}
+
           {/* Executive Health Summary Card */}
           <div className="bg-white rounded-3xl border border-slate-200/90 shadow-xs p-6 sm:p-8 space-y-6">
-            
-            {/* Top Row: Report Details & Risk Level */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 border-b border-slate-100 gap-4">
               <div>
                 <div className="flex items-center space-x-2">
@@ -141,11 +300,11 @@ export default function ReportAnalyzerPage() {
                   </span>
                 </div>
                 <p className="text-xs text-slate-500 mt-1">
-                  Patient: <strong className="text-slate-800">{currentReport.patientName}</strong> {currentReport.patientAge ? `(${currentReport.patientAge} yrs)` : ""} • Analyzed Date: {currentReport.uploadDate}
+                  Patient: <strong className="text-slate-800">{currentReport.patientName}</strong>{" "}
+                  {currentReport.patientAge ? `(${currentReport.patientAge} yrs)` : ""} • Date: {currentReport.uploadDate}
                 </p>
               </div>
 
-              {/* Risk Level Badge */}
               <div className="flex items-center space-x-2">
                 <div className={`flex items-center space-x-1.5 px-3.5 py-1.5 rounded-full border text-xs font-bold ${getRiskBadge(currentReport.riskAssessment).bg}`}>
                   {getRiskBadge(currentReport.riskAssessment).icon}
@@ -158,33 +317,44 @@ export default function ReportAnalyzerPage() {
             <div className="p-4 rounded-2xl bg-teal-50/70 border border-teal-200 space-y-1.5">
               <span className="text-xs font-bold uppercase tracking-wider text-teal-800 flex items-center space-x-1.5">
                 <Sparkles className="w-4 h-4 text-teal-600" />
-                <span>AI Health Summary (Simplified for Patients)</span>
+                <span>Report Findings Summary</span>
               </span>
               <p className="text-sm font-medium text-slate-800 leading-relaxed">
                 {currentReport.overallHealthSummary}
               </p>
             </div>
 
-            {/* Quick Stats: Normal vs Abnormal Biomarkers */}
+            {/* Extracted OCR Text Preview */}
+            {currentReport.extracted_text_preview && (
+              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-1.5">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
+                  OCR Extracted Text Preview (Raw Document Content)
+                </span>
+                <pre className="text-xs text-slate-700 whitespace-pre-wrap font-mono max-h-36 overflow-y-auto">
+                  {currentReport.extracted_text_preview}
+                </pre>
+              </div>
+            )}
+
+            {/* Quick Stats */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-center">
               <div className="p-3 bg-slate-50 rounded-2xl border border-slate-100">
-                <span className="text-xs text-slate-500 font-semibold block">Total Parameters</span>
+                <span className="text-xs text-slate-500 font-semibold block">Extracted Parameters</span>
                 <span className="text-2xl font-black text-slate-900">{currentReport.biomarkers.length}</span>
               </div>
               <div className="p-3 bg-emerald-50 rounded-2xl border border-emerald-100">
-                <span className="text-xs text-emerald-700 font-semibold block">Within Normal Range</span>
+                <span className="text-xs text-emerald-700 font-semibold block">Within Stated Range</span>
                 <span className="text-2xl font-black text-emerald-800">{currentReport.normalCount}</span>
               </div>
               <div className="p-3 bg-rose-50 rounded-2xl border border-rose-100">
-                <span className="text-xs text-rose-700 font-semibold block">Abnormal / Flagged</span>
+                <span className="text-xs text-rose-700 font-semibold block">Outside Stated Range</span>
                 <span className="text-2xl font-black text-rose-800">{currentReport.abnormalCount}</span>
               </div>
               <div className="p-3 bg-indigo-50 rounded-2xl border border-indigo-100">
-                <span className="text-xs text-indigo-700 font-semibold block">Nutritional Insights</span>
+                <span className="text-xs text-indigo-700 font-semibold block">Evidenced Deficiencies</span>
                 <span className="text-2xl font-black text-indigo-800">{currentReport.nutritionalInsights.length}</span>
               </div>
             </div>
-
           </div>
 
           {/* Section: Biomarkers Breakdown */}
@@ -192,14 +362,13 @@ export default function ReportAnalyzerPage() {
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h3 className="text-xl font-bold text-slate-900">
-                  Biomarker Values & Normal Reference Intervals
+                  Extracted Biomarker Values & Report Reference Intervals
                 </h3>
                 <p className="text-xs text-slate-500">
-                  Color-coded indicators: Green (Safe), Amber (Marginal/Borderline), Red (Requires Medical Review).
+                  Values are evaluated strictly against reference ranges explicitly printed in your uploaded document.
                 </p>
               </div>
 
-              {/* Category Filter Pills */}
               <div className="flex gap-1.5 overflow-x-auto pb-1">
                 {categories.map((cat) => (
                   <button
@@ -217,20 +386,24 @@ export default function ReportAnalyzerPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {filteredBiomarkers.map((biomarker, idx) => (
-                <BiomarkerCard key={idx} biomarker={biomarker} />
-              ))}
-            </div>
+            {filteredBiomarkers.length > 0 ? (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {filteredBiomarkers.map((biomarker, idx) => (
+                  <BiomarkerCard key={idx} biomarker={biomarker} />
+                ))}
+              </div>
+            ) : (
+              <div className="bg-white rounded-2xl border border-dashed border-slate-300 p-8 text-center text-xs text-slate-500">
+                No structured numeric biomarkers matched standard parameter patterns in this document. Check the OCR text preview above or consult your physician directly.
+              </div>
+            )}
           </div>
 
-          {/* Section: Nutritional Guidance & Deficiencies */}
+          {/* Section: Nutritional Guidance & Deficiencies (Only shown when genuinely evidenced) */}
           <NutritionalGuidanceCard insights={currentReport.nutritionalInsights} />
 
           {/* Section: Doctor Follow-up & Next Steps */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            
-            {/* Questions to Ask Doctor */}
             <div className="bg-white rounded-3xl border border-slate-200 p-6 space-y-4 shadow-xs">
               <div className="flex items-center space-x-2.5 text-indigo-700">
                 <Stethoscope className="w-5 h-5" />
@@ -261,16 +434,15 @@ export default function ReportAnalyzerPage() {
               </div>
             </div>
 
-            {/* Actionable Lifestyle Follow-ups */}
             <div className="bg-white rounded-3xl border border-slate-200 p-6 space-y-4 shadow-xs">
               <div className="flex items-center space-x-2.5 text-teal-700">
                 <ListOrdered className="w-5 h-5" />
                 <h4 className="text-base font-bold text-slate-900">
-                  Recommended Immediate Next Steps
+                  Recommended Next Steps
                 </h4>
               </div>
               <p className="text-xs text-slate-500">
-                Practical everyday actions to prepare for consultation and lifestyle recovery.
+                Practical steps to prepare for physician review.
               </p>
               <ul className="space-y-2 text-xs text-slate-700">
                 {currentReport.actionableFollowUps.map((step, sIdx) => (
@@ -281,7 +453,6 @@ export default function ReportAnalyzerPage() {
                 ))}
               </ul>
             </div>
-
           </div>
 
           {/* Mandatory Clinical Disclaimer Alert */}
@@ -292,10 +463,16 @@ export default function ReportAnalyzerPage() {
               {currentReport.medicalDisclaimer}
             </div>
           </div>
-
+        </div>
+      ) : (
+        <div className="bg-white rounded-3xl border border-dashed border-slate-300 p-12 text-center space-y-3">
+          <FileText className="w-12 h-12 text-slate-300 mx-auto" />
+          <h3 className="text-base font-bold text-slate-800">No Report Loaded Yet</h3>
+          <p className="text-xs text-slate-500 max-w-md mx-auto">
+            Upload a real laboratory report (PDF, JPG, JPEG, or PNG) above to extract values via OCR. MediWise will never display synthetic or preloaded deficiencies when no report has been analyzed.
+          </p>
         </div>
       )}
-
     </div>
   );
 }

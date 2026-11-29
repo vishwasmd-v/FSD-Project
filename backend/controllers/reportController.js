@@ -68,7 +68,9 @@ function formatReportResult(report, analysis = null, member = null) {
   }
 
   const normalCount = biomarkers.filter(b => b.status === 'Normal').length;
-  const abnormalCount = biomarkers.filter(b => b.status !== 'Normal').length;
+  const abnormalCount = biomarkers.filter(b => b.status === 'Low' || b.status === 'High' || b.status === 'Critical').length;
+  const modelLabel = analysis?.gemini_model_used || 'Standard';
+  const aiAvailable = report.ai_status === 'completed' && !modelLabel.includes('Unavailable');
 
   return {
     id: String(report.id),
@@ -92,6 +94,10 @@ function formatReportResult(report, analysis = null, member = null) {
     ocr_status: report.ocr_status,
     aiStatus: report.ai_status,
     ai_status: report.ai_status,
+    aiAvailable,
+    aiStatusMessage: aiAvailable
+      ? `Clinical explanation generated via ${modelLabel}`
+      : 'AI interpretation is unavailable (Gemini API key unconfigured or invalid). Showing OCR-extracted parameters only.',
     overallHealthSummary: analysis?.overall_health_summary || 'Analysis pending or not available.',
     riskAssessment: analysis?.risk_assessment || 'Low Risk',
     biomarkers,
@@ -102,8 +108,8 @@ function formatReportResult(report, analysis = null, member = null) {
     suggestedQuestionsForDoctor: suggestedQuestions,
     actionableFollowUps,
     medicalDisclaimer: analysis?.educational_disclaimer || 'MediWise is an AI assistant and does not provide formal medical diagnosis.',
-    geminiModelUsed: analysis?.gemini_model_used || 'Standard',
-    extracted_text_preview: report.extracted_text ? report.extracted_text.slice(0, 300) : ''
+    geminiModelUsed: modelLabel,
+    extracted_text_preview: report.extracted_text ? report.extracted_text.slice(0, 600) : ''
   };
 }
 
@@ -127,27 +133,64 @@ async function uploadReport(req, res, next) {
       userConsent
     } = req.body;
 
-    const targetMemberId = parseInt(member_id || memberId, 10);
-    if (!targetMemberId || isNaN(targetMemberId)) {
-      // Clean up uploaded file if validation fails
-      if (fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
-      return res.status(400).json({ success: false, message: 'A valid family member ID is required.' });
+    let targetMemberId = parseInt(member_id || memberId, 10);
+    let member = null;
+
+    if (member_id !== undefined || memberId !== undefined) {
+      // Explicit member_id provided -> verify strict ownership
+      if (!targetMemberId || isNaN(targetMemberId)) {
+        if (fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
+        return res.status(400).json({ success: false, message: 'A valid family member ID is required.' });
+      }
+
+      const [memberRows] = await query(
+        'SELECT id, full_name, date_of_birth, gender FROM family_members WHERE id = ? AND user_id = ?',
+        [targetMemberId, req.user.id]
+      );
+
+      if (memberRows.length === 0) {
+        if (fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
+        return res.status(404).json({ success: false, message: 'Family member profile not found or access denied.' });
+      }
+      member = memberRows[0];
     }
 
-    // 1. Verify family member ownership
-    const [memberRows] = await query(
-      'SELECT id, full_name, date_of_birth, gender FROM family_members WHERE id = ? AND user_id = ?',
-      [targetMemberId, req.user.id]
-    );
-
-    if (memberRows.length === 0) {
+    // Require explicit consent before processing medical records
+    const rawConsent = user_consent !== undefined ? user_consent : userConsent;
+    const consent = rawConsent === true || rawConsent === 'true' || rawConsent === '1' || rawConsent === 1;
+    if (!consent) {
       if (fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
-      return res.status(404).json({ success: false, message: 'Family member profile not found or access denied.' });
+      return res.status(400).json({
+        success: false,
+        message: 'Patient consent is required before OCR and AI analysis of medical reports.'
+      });
     }
 
-    const member = memberRows[0];
+    if (!member) {
+      // No member_id specified -> resolve user's 'Self' or primary family profile, creating 'Self' if needed
+      const [existingMembers] = await query(
+        "SELECT id, full_name, date_of_birth, gender FROM family_members WHERE user_id = ? ORDER BY (relationship = 'Self') DESC, id ASC LIMIT 1",
+        [req.user.id]
+      );
+      if (existingMembers.length > 0) {
+        member = existingMembers[0];
+        targetMemberId = member.id;
+      } else {
+        const [newSelf] = await query(
+          "INSERT INTO family_members (user_id, full_name, relationship, gender) VALUES (?, ?, 'Self', 'Other')",
+          [req.user.id, req.user.full_name || 'Self']
+        );
+        targetMemberId = newSelf.insertId;
+        member = {
+          id: targetMemberId,
+          full_name: req.user.full_name || 'Self',
+          date_of_birth: null,
+          gender: 'Other'
+        };
+      }
+    }
+
     const category = (report_type || reportType || 'Diagnostic Laboratory Report').trim();
-    const consent = Boolean(user_consent ?? userConsent ?? true);
 
     // 2. Insert initial report record
     const [insertResult] = await query(
@@ -179,13 +222,20 @@ async function uploadReport(req, res, next) {
       [extractedText, ocrStatus, reportId]
     );
 
-    // 4. Perform Genuine Gemini AI Analysis
+    if (!ocrResult.success || extractedText.trim().length < 8) {
+      await query("UPDATE medical_reports SET ai_status = 'failed' WHERE id = ?", [reportId]);
+      return res.status(422).json({
+        success: false,
+        message: ocrResult.error || 'Unable to read this report. Please upload a clearer document.'
+      });
+    }
+
+    // 4. Perform Genuine Gemini AI Analysis (strictly without PII logging)
     const patientAge = member.date_of_birth 
       ? Math.floor((new Date() - new Date(member.date_of_birth)) / (365.25 * 24 * 60 * 60 * 1000)) 
       : null;
 
     const analysisOutput = await geminiService.analyzeReport(extractedText, {
-      patientName: member.full_name,
       patientAge,
       gender: member.gender,
       reportType: category
@@ -223,8 +273,8 @@ async function uploadReport(req, res, next) {
     );
 
     await query(
-      "UPDATE medical_reports SET ai_status = 'completed' WHERE id = ?",
-      [reportId]
+      'UPDATE medical_reports SET ai_status = ? WHERE id = ?',
+      [analysisOutput.aiAvailable ? 'completed' : 'failed', reportId]
     );
 
     // 6. Fetch complete created report
@@ -320,10 +370,12 @@ async function analyzeReport(req, res, next) {
       ]
     );
 
-    await query("UPDATE medical_reports SET ai_status = 'completed' WHERE id = ?", [reportId]);
+    const nextAiStatus = analysisOutput.aiAvailable ? 'completed' : 'failed';
+    await query('UPDATE medical_reports SET ai_status = ? WHERE id = ?', [nextAiStatus, reportId]);
 
+    const [refreshedReport] = await query('SELECT * FROM medical_reports WHERE id = ?', [reportId]);
     const [savedAnalysis] = await query('SELECT * FROM report_analyses WHERE report_id = ?', [reportId]);
-    const formatted = formatReportResult(report, savedAnalysis[0]);
+    const formatted = formatReportResult(refreshedReport[0] || report, savedAnalysis[0]);
 
     res.status(200).json({
       success: true,

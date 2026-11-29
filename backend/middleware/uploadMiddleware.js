@@ -35,16 +35,27 @@ const storage = multer.diskStorage({
 const ALLOWED_MIME_TYPES = [
   'application/pdf',
   'image/jpeg',
+  'image/pjpeg',
   'image/jpg',
   'image/png',
+  'image/x-png',
   'image/webp'
 ];
 
+const ALLOWED_EXTENSIONS = ['.pdf', '.jpg', '.jpeg', '.png', '.webp'];
+
 function fileFilter(req, file, cb) {
-  if (ALLOWED_MIME_TYPES.includes(file.mimetype.toLowerCase())) {
+  const mime = (file.mimetype || '').toLowerCase();
+  const ext = path.extname(file.originalname || '').toLowerCase();
+
+  // Accept if extension is allowed AND (mime is in whitelist OR browser sent generic octet-stream for valid image/pdf)
+  const isValidExt = ALLOWED_EXTENSIONS.includes(ext);
+  const isValidMime = ALLOWED_MIME_TYPES.includes(mime) || mime === 'application/octet-stream';
+
+  if (isValidExt && isValidMime) {
     cb(null, true);
   } else {
-    cb(new Error('Invalid file type. Only PDF reports and images (PNG, JPEG, WebP) are supported.'), false);
+    cb(new Error('Invalid file type. Only PDF, JPG, JPEG, PNG, and WebP laboratory documents are supported.'), false);
   }
 }
 
