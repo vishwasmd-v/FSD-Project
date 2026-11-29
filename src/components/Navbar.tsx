@@ -100,6 +100,11 @@ export default function Navbar() {
     },
   ];
 
+  // Do not render the top navbar on the login page (user must log in before accessing main portal)
+  if (pathname === "/login") {
+    return null;
+  }
+
   return (
     <header className="sticky top-0 z-50 bg-white border-b border-slate-200 shadow-sm backdrop-blur-md bg-white/95">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
