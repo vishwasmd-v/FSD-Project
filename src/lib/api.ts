@@ -4,7 +4,29 @@
  * Module: Phase 7
  */
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api';
+function getApiBaseUrl(): string {
+  let url = (process.env.NEXT_PUBLIC_API_URL || '').trim();
+  
+  // If not configured or set to localhost:5000, use the live Railway production backend
+  if (!url || url.includes('localhost:5000')) {
+    return 'https://fsd-project-production-42da4a73.up.railway.app/api';
+  }
+
+  // Ensure protocol prefix
+  if (!url.startsWith('http://') && !url.startsWith('https://')) {
+    url = `https://${url}`;
+  }
+
+  // Ensure /api suffix
+  url = url.replace(/\/+$/, '');
+  if (!url.endsWith('/api')) {
+    url = `${url}/api`;
+  }
+
+  return url;
+}
+
+const API_BASE = getApiBaseUrl();
 
 /**
  * Retrieve active JWT token from browser storage
