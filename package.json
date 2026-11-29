@@ -10,6 +10,7 @@
     "db:test": "node backend/scripts/testDbConnection.js",
     "db:setup": "node backend/scripts/setupDatabase.js",
     "server": "node backend/server.js",
+    "start:backend": "node backend/scripts/setupDatabase.js && node backend/server.js",
     "auth:test": "node backend/scripts/testAuth.js",
     "hospitals:test": "node backend/scripts/testHospitalFinder.js",
     "family:test": "node backend/scripts/testFamilyManagement.js",
