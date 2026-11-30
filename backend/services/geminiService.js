@@ -20,11 +20,14 @@ const MANDATORY_DISCLAIMER =
 
 class GeminiService {
   constructor() {
-    this.apiKey = process.env.GEMINI_API_KEY;
-    this.modelName = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+    this.apiKey = process.env.GEMINI_API_KEY || process.env.GROQ_API_KEY;
+    this.isGroq = Boolean(this.apiKey && this.apiKey.startsWith('gsk_'));
+    this.modelName = this.isGroq
+      ? (process.env.GROQ_MODEL || 'openai/gpt-oss-120b')
+      : (process.env.GEMINI_MODEL || 'gemini-2.5-flash');
     this.aiClient = null;
 
-    if (this.isConfigured()) {
+    if (this.isConfigured() && !this.isGroq) {
       try {
         this.aiClient = new GoogleGenAI({ apiKey: this.apiKey });
       } catch (err) {
@@ -52,17 +55,137 @@ class GeminiService {
       return this.generateEmptyFallback(context);
     }
 
-    if (this.isConfigured() && this.aiClient) {
-      try {
-        return await this.analyzeWithGemini(reportText, context);
-      } catch (error) {
-        console.warn(`Gemini API call failed: ${error.message}. Engaging clinical rule-based fallback parser.`);
-        return this.analyzeWithFallback(reportText, context, `Gemini API error: ${error.message}`);
+    if (this.isConfigured()) {
+      // 1. Groq Cloud Engine (when gsk_ key is provided)
+      if (this.isGroq) {
+        try {
+          return await this.analyzeWithGroq(reportText, context);
+        } catch (error) {
+          console.warn(`Groq API call failed: ${error.message}. Engaging clinical rule-based fallback parser.`);
+          return this.analyzeWithFallback(reportText, context, `Groq API error: ${error.message}`);
+        }
+      }
+
+      // 2. Google Gemini GenAI SDK (when AIzaSy key is provided)
+      if (this.aiClient) {
+        try {
+          return await this.analyzeWithGemini(reportText, context);
+        } catch (error) {
+          console.warn(`Gemini API call failed: ${error.message}. Engaging clinical rule-based fallback parser.`);
+          return this.analyzeWithFallback(reportText, context, `Gemini API error: ${error.message}`);
+        }
       }
     }
 
     // Default to deterministic clinical fallback if key is not configured
     return this.analyzeWithFallback(reportText, context, 'Direct clinical extraction');
+  }
+
+  /**
+   * Calls Groq Cloud AI with structured JSON output & strict clinical safety rules
+   */
+  async analyzeWithGroq(reportText, context) {
+    const prompt = `
+You are a clinical laboratory assistant for MediWise. Analyze ONLY the extracted text from this patient's laboratory report.
+
+PATIENT CONTEXT:
+- Age: ${context.patientAge ? context.patientAge + ' years' : 'Not specified'}
+- Gender: ${context.gender || 'Not specified'}
+- Report Category: ${context.reportType || 'General Diagnostic Panel'}
+
+EXTRACTED REPORT TEXT:
+"""
+${reportText}
+"""
+
+STRICT MEDICAL SAFETY & ACCURACY RULES (MANDATORY):
+1. NEVER invent or assume any test values, units, or numbers not explicitly written in the EXTRACTED REPORT TEXT.
+2. NEVER invent reference ranges. Extract "normalRange" ONLY if a reference range is explicitly printed in the report next to the test. If no reference range is printed in the report, set "normalRange": "Not stated in report" and "status": "Not Determined".
+3. NEVER automatically add Vitamin D, Vitamin B12, Iron, or other deficiencies unless that specific biomarker test was explicitly present in the report AND measured below its printed reference range. If no deficiencies are evidenced in the report, "nutritionalInsights" MUST be an empty array [].
+4. NEVER diagnose diseases or prescribe medications/dosages.
+5. Clearly distinguish extracted report values from general educational explanations. If insufficient information is present, explicitly state that it could not be determined from the report.
+
+OUTPUT FORMAT REQUIREMENTS:
+Output ONLY valid JSON conforming strictly to this structure:
+{
+  "reportType": "Report title detected from text (or 'Diagnostic Laboratory Report')",
+  "overallHealthSummary": "2-3 clear sentences summarizing ONLY the explicitly extracted findings and whether values are within or outside the report's printed reference ranges.",
+  "riskAssessment": "Low Risk" | "Moderate Risk" | "High Risk Attention Needed",
+  "biomarkers": [
+    {
+      "name": "Exact parameter name from report",
+      "category": "Complete Blood Count | Metabolic & Glucose | Lipid Profile | Liver Function | Kidney Function | Thyroid Profile | Vitamins & Minerals | General",
+      "value": 12.5,
+      "unit": "g/dL",
+      "normalRange": "12.0 - 15.5 (or exact range string from report)",
+      "status": "Normal" | "Low" | "High" | "Critical" | "Not Determined",
+      "explanation": "Brief plain-language explanation of what this biomarker measures.",
+      "clinicalSignificance": "Educational explanation of what this specific measured value means relative to printed ranges."
+    }
+  ],
+  "nutritionalInsights": [
+    {
+      "nutrient": "Name of nutrient (e.g. Vitamin D3, Vitamin B12, Iron)",
+      "status": "Deficient" | "Borderline",
+      "deficiencyName": "Clinical name of deficiency",
+      "possibleCauses": ["Possible cause 1", "Possible cause 2"],
+      "commonSymptoms": ["Symptom 1", "Symptom 2"],
+      "recommendedFoods": ["Food 1", "Food 2", "Food 3"],
+      "dietaryTips": "Educational dietary guidance (always recommending professional physician consultation)."
+    }
+  ],
+  "recommendedSpecialist": "General Physician | Endocrinologist | Cardiologist | Nephrologist | etc.",
+  "suggestedQuestionsForDoctor": [
+    "Question 1 for physician",
+    "Question 2 for physician"
+  ],
+  "actionableFollowUps": [
+    "Next step 1",
+    "Next step 2"
+  ]
+}
+`;
+
+    const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${this.apiKey}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        model: this.modelName,
+        messages: [
+          { role: 'system', content: 'You are a clinical laboratory assistant for MediWise. Respond ONLY in valid JSON matching the schema.' },
+          { role: 'user', content: prompt }
+        ],
+        response_format: { type: 'json_object' },
+        temperature: 0.0
+      })
+    });
+
+    if (!res.ok) {
+      const errText = await res.text();
+      throw new Error(`Groq HTTP ${res.status}: ${errText}`);
+    }
+
+    const data = await res.json();
+    const rawJsonText = data.choices[0].message.content;
+    const parsed = JSON.parse(rawJsonText);
+
+    const biomarkers = Array.isArray(parsed.biomarkers) ? parsed.biomarkers : [];
+    const normalCount = biomarkers.filter(b => b.status === 'Normal').length;
+    const abnormalCount = biomarkers.filter(b => b.status === 'Low' || b.status === 'High' || b.status === 'Critical').length;
+
+    return {
+      ...parsed,
+      biomarkers,
+      normalCount,
+      abnormalCount,
+      aiAvailable: true,
+      aiStatusMessage: `Clinical synthesis generated via Groq AI (${this.modelName})`,
+      medicalDisclaimer: MANDATORY_DISCLAIMER,
+      geminiModelUsed: `Groq Cloud (${this.modelName})`
+    };
   }
 
   /**
