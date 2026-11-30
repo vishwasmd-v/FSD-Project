@@ -160,168 +160,197 @@ Output ONLY valid JSON conforming strictly to this structure:
   /**
    * Honest rule-based OCR extraction fallback when Gemini API is unavailable.
    * STRICT RULE: Never invents values, never invents reference ranges, and never assumes deficiencies.
+   * Fully supports Markdown/pipe tables, key-value lines, and space-aligned lab reports.
    */
   analyzeWithFallback(reportText, context, fallbackReason) {
     const lines = reportText.split('\n').map(l => l.trim()).filter(Boolean);
 
-    const biomarkerMatchers = [
-      {
-        name: 'Hemoglobin (Hb)',
-        category: 'Complete Blood Count',
-        regex: /(?:hemoglobin|hb|hgb)[\s:=]+([0-9]+\.?[0-9]*)\s*(g\/dl|g\/l)?/i,
-        defaultUnit: 'g/dL',
-        explanation: 'Hemoglobin is the protein in red blood cells that carries oxygen throughout your body.'
-      },
-      {
-        name: 'Serum Ferritin',
-        category: 'Iron Profile',
-        regex: /(?:ferritin|serum ferritin)[\s:=]+([0-9]+\.?[0-9]*)\s*(ng\/ml|µg\/l|ug\/l)?/i,
-        defaultUnit: 'ng/mL',
-        explanation: 'Ferritin reflects stored iron levels in your body.'
-      },
-      {
-        name: 'Fasting Blood Glucose',
-        category: 'Metabolic & Glucose',
-        regex: /(?:fasting blood sugar|fasting glucose|fbs|glucose[\s,-]*fasting)[\s:=]+([0-9]+\.?[0-9]*)\s*(mg\/dl|mmol\/l)?/i,
-        defaultUnit: 'mg/dL',
-        explanation: 'Measures blood glucose concentration after fasting.'
-      },
-      {
-        name: 'HbA1c (Glycated Hemoglobin)',
-        category: 'Metabolic & Glucose',
-        regex: /(?:hba1c|glycated hemoglobin)[\s:=]+([0-9]+\.?[0-9]*)\s*(%)?/i,
-        defaultUnit: '%',
-        explanation: 'Reflects average blood sugar over the past 2 to 3 months.'
-      },
-      {
-        name: 'Total Cholesterol',
-        category: 'Lipid Profile',
-        regex: /(?:total cholesterol|cholesterol[\s,-]*total)[\s:=]+([0-9]+\.?[0-9]*)\s*(mg\/dl)?/i,
-        defaultUnit: 'mg/dL',
-        explanation: 'Measures total cholesterol circulating in blood.'
-      },
-      {
-        name: 'Triglycerides',
-        category: 'Lipid Profile',
-        regex: /(?:triglycerides|tg)[\s:=]+([0-9]+\.?[0-9]*)\s*(mg\/dl)?/i,
-        defaultUnit: 'mg/dL',
-        explanation: 'Measures blood triglycerides (fats).'
-      },
-      {
-        name: '25-Hydroxy Vitamin D3',
-        category: 'Vitamins & Minerals',
-        regex: /(?:25[\s-]*hydroxy[\s-]*vitamin[\s-]*d3?|vitamin[\s-]*d3?)[\s:=]+([0-9]+\.?[0-9]*)\s*(ng\/ml|nmol\/l)?/i,
-        defaultUnit: 'ng/mL',
-        explanation: 'Measures Vitamin D levels important for bone health and calcium regulation.'
-      },
-      {
-        name: 'Vitamin B12',
-        category: 'Vitamins & Minerals',
-        regex: /(?:vitamin[\s-]*b12|cobalamin)[\s:=]+([0-9]+\.?[0-9]*)\s*(pg\/ml)?/i,
-        defaultUnit: 'pg/mL',
-        explanation: 'Measures Vitamin B12 essential for nerve and blood cell function.'
-      },
-      {
-        name: 'Serum Creatinine',
-        category: 'Kidney Function',
-        regex: /(?:serum creatinine|creatinine)[\s:=]+([0-9]+\.?[0-9]*)\s*(mg\/dl)?/i,
-        defaultUnit: 'mg/dL',
-        explanation: 'Measures a waste byproduct filtered by the kidneys.'
-      },
-      {
-        name: 'Total Leukocyte Count (WBC)',
-        category: 'Complete Blood Count',
-        regex: /(?:total leukocyte count|wbc count|wbc)[\s:=]+([0-9,]+)\s*(cells\/mcl|\/mcl|\/ul)?/i,
-        defaultUnit: 'cells/mcL',
-        explanation: 'Measures white blood cells involved in immune defense.'
-      },
-      {
-        name: 'Platelet Count',
-        category: 'Complete Blood Count',
-        regex: /(?:platelet count|platelets)[\s:=]+([0-9,]+)\s*(cells\/mcl|\/mcl|\/ul|lakh\/cumm)?/i,
-        defaultUnit: 'cells/mcL',
-        explanation: 'Measures blood platelets involved in clotting.'
+    const CLINICAL_DICT = {
+      'hemoglobin': { name: 'Hemoglobin (Hb)', category: 'Complete Blood Count', unit: 'g/dL', explanation: 'Protein in red blood cells that transports oxygen from lungs to body tissues.' },
+      'wbc': { name: 'WBC Count (Leukocytes)', category: 'Complete Blood Count', unit: '10³/µL', explanation: 'White blood cells essential for fighting infections and immune function.' },
+      'platelet': { name: 'Platelet Count (Thrombocytes)', category: 'Complete Blood Count', unit: '10³/µL', explanation: 'Blood cell fragments that form clots to prevent and stop bleeding.' },
+      'rbc': { name: 'RBC Count (Erythrocytes)', category: 'Complete Blood Count', unit: '10⁶/µL', explanation: 'Red blood cells that carry oxygen throughout the circulatory system.' },
+      'hematocrit': { name: 'Hematocrit (PCV)', category: 'Complete Blood Count', unit: '%', explanation: 'Proportion of total blood volume occupied by red blood cells.' },
+      'mcv': { name: 'Mean Corpuscular Volume (MCV)', category: 'Complete Blood Count', unit: 'fL', explanation: 'Average physical size and volume of your red blood cells.' },
+      'fasting blood glucose': { name: 'Fasting Blood Glucose', category: 'Metabolic & Glucose', unit: 'mg/dL', explanation: 'Measures blood sugar concentration after an overnight fasting period.' },
+      'glucose': { name: 'Blood Glucose', category: 'Metabolic & Glucose', unit: 'mg/dL', explanation: 'Primary source of energy for the body\'s cells, transported via bloodstream.' },
+      'hba1c': { name: 'HbA1c (Glycated Hemoglobin)', category: 'Metabolic & Glucose', unit: '%', explanation: 'Reflects average blood sugar control over the preceding 2 to 3 months.' },
+      'total cholesterol': { name: 'Total Cholesterol', category: 'Lipid Profile', unit: 'mg/dL', explanation: 'Overall measurement of circulating cholesterol including LDL and HDL.' },
+      'ldl': { name: 'LDL Cholesterol', category: 'Lipid Profile', unit: 'mg/dL', explanation: 'Low-density lipoprotein cholesterol ("bad cholesterol") associated with plaque buildup.' },
+      'hdl': { name: 'HDL Cholesterol', category: 'Lipid Profile', unit: 'mg/dL', explanation: 'High-density lipoprotein cholesterol ("good cholesterol") that removes excess cholesterol.' },
+      'triglycerides': { name: 'Triglycerides', category: 'Lipid Profile', unit: 'mg/dL', explanation: 'Type of blood fat (lipid) stored in fat cells used for energy between meals.' },
+      'alt': { name: 'ALT (Alanine Aminotransferase / SGPT)', category: 'Liver Function', unit: 'U/L', explanation: 'Key liver enzyme released into the blood when liver cells are damaged.' },
+      'ast': { name: 'AST (Aspartate Aminotransferase / SGOT)', category: 'Liver Function', unit: 'U/L', explanation: 'Enzyme found in liver and heart cells; elevated levels indicate tissue stress.' },
+      'alkaline phosphatase': { name: 'Alkaline Phosphatase (ALP)', category: 'Liver Function', unit: 'U/L', explanation: 'Enzyme related to bile ducts in liver and active bone formation.' },
+      'bilirubin': { name: 'Total Bilirubin', category: 'Liver Function', unit: 'mg/dL', explanation: 'Yellow pigment formed during the normal breakdown of red blood cells.' },
+      'albumin': { name: 'Albumin', category: 'Liver Function', unit: 'g/dL', explanation: 'Major protein produced by liver that keeps fluid from leaking out of blood vessels.' },
+      'creatinine': { name: 'Serum Creatinine', category: 'Kidney Function', unit: 'mg/dL', explanation: 'Waste product produced by muscle metabolism, filtered entirely by healthy kidneys.' },
+      'blood urea nitrogen': { name: 'Blood Urea Nitrogen (BUN)', category: 'Kidney Function', unit: 'mg/dL', explanation: 'Measures urea nitrogen in blood, reflecting kidney function and protein metabolism.' },
+      'bun': { name: 'Blood Urea Nitrogen (BUN)', category: 'Kidney Function', unit: 'mg/dL', explanation: 'Measures urea nitrogen in blood, reflecting kidney function and protein metabolism.' },
+      'estimated gfr': { name: 'Estimated GFR (eGFR)', category: 'Kidney Function', unit: 'mL/min/1.73m²', explanation: 'Estimated rate at which the kidneys filter waste products from blood.' },
+      'egfr': { name: 'Estimated GFR (eGFR)', category: 'Kidney Function', unit: 'mL/min/1.73m²', explanation: 'Estimated rate at which the kidneys filter waste products from blood.' },
+      'tsh': { name: 'TSH (Thyroid Stimulating Hormone)', category: 'Thyroid Profile', unit: 'mIU/L', explanation: 'Pituitary hormone that regulates the thyroid gland\'s hormone production.' },
+      'vitamin d': { name: '25-Hydroxy Vitamin D3', category: 'Vitamins & Minerals', unit: 'ng/mL', explanation: 'Measures circulating Vitamin D essential for calcium absorption, bone strength, and immunity.' },
+      '25-oh vitamin d': { name: '25-Hydroxy Vitamin D3', category: 'Vitamins & Minerals', unit: 'ng/mL', explanation: 'Measures circulating Vitamin D essential for calcium absorption, bone strength, and immunity.' },
+      'vitamin b12': { name: 'Vitamin B12 (Cobalamin)', category: 'Vitamins & Minerals', unit: 'pg/mL', explanation: 'Water-soluble vitamin essential for red blood cell formation and neurological health.' },
+      'ferritin': { name: 'Serum Ferritin', category: 'Iron Profile', unit: 'ng/mL', explanation: 'Protein that stores iron inside body cells, reflecting total iron reserves.' }
+    };
+
+    function parseRange(rawRange) {
+      if (!rawRange) return { normalRange: 'Not stated in report', minRef: null, maxRef: null };
+      const cleaned = rawRange.trim();
+      const rangeMatch = cleaned.match(/([0-9]+\.?[0-9]*)\s*(?:-|–|—|to)\s*([0-9]+\.?[0-9]*)/i);
+      if (rangeMatch) {
+        const minRef = parseFloat(rangeMatch[1]);
+        const maxRef = parseFloat(rangeMatch[2]);
+        return { normalRange: `${minRef} - ${maxRef}`, minRef, maxRef };
       }
-    ];
+      const ltMatch = cleaned.match(/(?:<|≤|less than)\s*([0-9]+\.?[0-9]*)/i);
+      if (ltMatch) {
+        const maxRef = parseFloat(ltMatch[1]);
+        return { normalRange: `< ${maxRef}`, minRef: 0, maxRef };
+      }
+      const gtMatch = cleaned.match(/(?:≥|>=|>|greater than)\s*([0-9]+\.?[0-9]*)/i);
+      if (gtMatch) {
+        const minRef = parseFloat(gtMatch[1]);
+        return { normalRange: `≥ ${minRef}`, minRef, maxRef: Infinity };
+      }
+      return { normalRange: cleaned, minRef: null, maxRef: null };
+    }
+
+    function evaluateStatus(numVal, minRef, maxRef, unit, normalRange) {
+      if (isNaN(numVal) || (minRef === null && maxRef === null)) {
+        return {
+          status: 'Not Determined',
+          clinicalSignificance: 'No reference range was explicitly detected on this line. Verify against your printed lab report.'
+        };
+      }
+      if (minRef !== null && numVal < minRef) {
+        const isCritical = numVal < minRef * 0.65;
+        return {
+          status: isCritical ? 'Critical' : 'Low',
+          clinicalSignificance: `Measured value (${numVal} ${unit}) is below the report's printed reference range (${normalRange}). Discuss with your physician.`
+        };
+      }
+      if (maxRef !== null && maxRef !== Infinity && numVal > maxRef) {
+        const isCritical = numVal > maxRef * 1.5;
+        return {
+          status: isCritical ? 'Critical' : 'High',
+          clinicalSignificance: `Measured value (${numVal} ${unit}) is above the report's printed reference range (${normalRange}). Discuss with your physician.`
+        };
+      }
+      return {
+        status: 'Normal',
+        clinicalSignificance: `Measured value (${numVal} ${unit}) is within the report's printed reference range (${normalRange}).`
+      };
+    }
 
     const extractedBiomarkers = [];
     const nutritionalInsights = [];
 
-    // Extract reference range ONLY if explicitly printed on the same line (e.g., "12.0 - 15.5", "Ref: 70-99", "(30 - 100)")
-    const rangeRegex = /(?:ref(?:erence)?[\s:]*|normal[\s:]*)?\(?([0-9]+\.?[0-9]*)\s*(?:-|to|–)\s*([0-9]+\.?[0-9]*)\)?/i;
+    // 1. Process Markdown / Pipe Table rows (| Test | Result | Ref Range | Unit |)
+    for (const line of lines) {
+      if (line.startsWith('|') && line.endsWith('|')) {
+        const cols = line.split('|').map(c => c.trim().replace(/^\*+|\*+$/g, '')).filter(c => c.length > 0);
+        if (cols.length >= 2 && !cols[0].toLowerCase().includes('test') && !cols[0].includes('---')) {
+          const rawName = cols[0];
+          const rawVal = cols[1];
+          const rawRange = cols.length >= 3 ? cols[2] : '';
+          const rawUnit = cols.length >= 4 ? cols[3] : '';
 
-    for (const def of biomarkerMatchers) {
-      for (const line of lines) {
-        const match = line.match(def.regex);
-        if (match && match[1]) {
-          // Prevent duplicate match for the same biomarker
-          if (extractedBiomarkers.some(b => b.name === def.name)) break;
-
-          const rawVal = match[1].replace(/,/g, '');
           const numVal = parseFloat(rawVal);
-          const unit = match[2] || def.defaultUnit;
+          if (!isNaN(numVal)) {
+            const lowerName = rawName.toLowerCase();
+            const matchedKey = Object.keys(CLINICAL_DICT).find(k => lowerName.includes(k));
+            const dictEntry = matchedKey ? CLINICAL_DICT[matchedKey] : null;
 
-          // Look for printed reference range AFTER the measured value on the same line
-          const remainderAfterMatch = line.slice((match.index || 0) + match[0].length);
-          const rangeMatch = remainderAfterMatch.match(rangeRegex);
+            const testName = dictEntry ? dictEntry.name : rawName;
+            const category = dictEntry ? dictEntry.category : 'General Diagnostic Panel';
+            const unit = rawUnit || (dictEntry ? dictEntry.unit : '');
+            const explanation = dictEntry ? dictEntry.explanation : `Evaluates ${rawName} concentration.`;
 
-          let normalRange = 'Not stated in report';
-          let status = 'Not Determined';
-          let clinicalSignificance = 'No reference range was explicitly detected on this line. Verify against your printed lab report.';
+            const { normalRange, minRef, maxRef } = parseRange(rawRange);
+            const { status, clinicalSignificance } = evaluateStatus(numVal, minRef, maxRef, unit, normalRange);
 
-          if (rangeMatch && rangeMatch[1] && rangeMatch[2]) {
-            const minRef = parseFloat(rangeMatch[1].replace(/,/g, ''));
-            const maxRef = parseFloat(rangeMatch[2].replace(/,/g, ''));
-            if (!isNaN(minRef) && !isNaN(maxRef) && maxRef > minRef && !isNaN(numVal)) {
-              normalRange = `${rangeMatch[1]} - ${rangeMatch[2]}`;
-              if (numVal < minRef) {
-                status = numVal < minRef * 0.65 ? 'Critical' : 'Low';
-                clinicalSignificance = `Measured value (${numVal} ${unit}) is below the report's printed reference range (${normalRange}). Discuss with your physician.`;
-              } else if (numVal > maxRef) {
-                status = numVal > maxRef * 1.5 ? 'Critical' : 'High';
-                clinicalSignificance = `Measured value (${numVal} ${unit}) is above the report's printed reference range (${normalRange}). Discuss with your physician.`;
-              } else {
-                status = 'Normal';
-                clinicalSignificance = `Measured value (${numVal} ${unit}) is within the report's printed reference range (${normalRange}).`;
+            if (!extractedBiomarkers.some(b => b.name === testName)) {
+              extractedBiomarkers.push({
+                name: testName,
+                category,
+                value: numVal,
+                unit,
+                normalRange,
+                status,
+                explanation,
+                clinicalSignificance
+              });
+
+              if (testName.toLowerCase().includes('vitamin d') && (status === 'Low' || status === 'Critical')) {
+                nutritionalInsights.push({
+                  nutrient: 'Vitamin D3',
+                  status: status === 'Critical' ? 'Deficient' : 'Borderline',
+                  deficiencyName: 'Low Vitamin D3 (Below Report Reference Range)',
+                  possibleCauses: ['Limited sunlight exposure', 'Dietary insufficiency', 'Absorption factors'],
+                  commonSymptoms: ['Fatigue', 'Bone or muscle discomfort', 'Reduced immunity'],
+                  recommendedFoods: ['Fortified milk and plant milks', 'Egg yolks', 'Sunlight-exposed mushrooms', 'Fatty fish'],
+                  dietaryTips: 'Value fell below your printed lab reference range. Discuss safe therapeutic supplementation with your physician.'
+                });
+              }
+
+              if (testName.toLowerCase().includes('vitamin b12') && (status === 'Low' || status === 'Critical')) {
+                nutritionalInsights.push({
+                  nutrient: 'Vitamin B12',
+                  status: status === 'Critical' ? 'Deficient' : 'Borderline',
+                  deficiencyName: 'Low Vitamin B12 (Below Report Reference Range)',
+                  possibleCauses: ['Strict vegetarian diet without supplementation', 'Absorption factors'],
+                  commonSymptoms: ['Tingling or numbness in extremities', 'Fatigue', 'Cognitive fog'],
+                  recommendedFoods: ['Dairy products', 'Fortified cereals', 'Eggs'],
+                  dietaryTips: 'Discuss sublingual or oral B12 supplementation with your physician.'
+                });
+              }
+
+              if (testName.toLowerCase().includes('hemoglobin') && (status === 'Low' || status === 'Critical')) {
+                nutritionalInsights.push({
+                  nutrient: 'Iron / Hemoglobin',
+                  status: status === 'Critical' ? 'Deficient' : 'Borderline',
+                  deficiencyName: 'Low Hemoglobin/Iron Marker (Below Report Reference Range)',
+                  possibleCauses: ['Low dietary iron', 'Absorption factors'],
+                  commonSymptoms: ['Fatigue', 'Reduced stamina', 'Pale skin'],
+                  recommendedFoods: ['Spinach', 'Lentils and beans', 'Pomegranate', 'Vitamin C-rich citrus'],
+                  dietaryTips: 'Value fell below your printed lab reference range. Consult your doctor for proper clinical evaluation.'
+                });
               }
             }
           }
+        }
+      }
+    }
 
-          extractedBiomarkers.push({
-            name: def.name,
-            category: def.category,
-            value: isNaN(numVal) ? match[1] : numVal,
-            unit,
-            normalRange,
-            status,
-            explanation: def.explanation,
-            clinicalSignificance
-          });
+    // 2. Process Key-Value lines
+    for (const [key, entry] of Object.entries(CLINICAL_DICT)) {
+      if (!extractedBiomarkers.some(b => b.name === entry.name)) {
+        const regex = new RegExp(`(?:^|[\\s*-])(${key})[\\s*:]+([0-9]+\\.?[0-9]*)\\s*([a-zA-Z%µ/³⁶²\\-]+)?`, 'i');
+        for (const line of lines) {
+          if (!line.startsWith('|')) {
+            const cleanLine = line.replace(/\*+/g, '').trim();
+            const match = cleanLine.match(regex);
+            if (match && match[2]) {
+              const numVal = parseFloat(match[2]);
+              const unit = match[3] || entry.unit;
+              const remainder = cleanLine.slice((match.index || 0) + match[0].length);
+              const { normalRange, minRef, maxRef } = parseRange(remainder);
+              const { status, clinicalSignificance } = evaluateStatus(numVal, minRef, maxRef, unit, normalRange);
 
-          // Only add nutritional insight if explicitly measured AND proven Low/Critical against the report's OWN reference range
-          if (def.name.includes('Vitamin D') && (status === 'Low' || status === 'Critical')) {
-            nutritionalInsights.push({
-              nutrient: 'Vitamin D3',
-              status: status === 'Critical' ? 'Deficient' : 'Borderline',
-              deficiencyName: 'Low Vitamin D3 (Below Report Reference Range)',
-              possibleCauses: ['Limited sunlight exposure', 'Dietary insufficiency'],
-              commonSymptoms: ['Fatigue', 'Bone or muscle discomfort'],
-              recommendedFoods: ['Fortified milk', 'Egg yolks', 'Sunlight-exposed mushrooms'],
-              dietaryTips: 'Value fell below your printed lab reference range. Discuss safe supplementation with your physician.'
-            });
-          }
-
-          if ((def.name.includes('Ferritin') || def.name.includes('Hemoglobin')) && (status === 'Low' || status === 'Critical')) {
-            if (!nutritionalInsights.some(n => n.nutrient.includes('Iron'))) {
-              nutritionalInsights.push({
-                nutrient: 'Iron / Hemoglobin',
-                status: status === 'Critical' ? 'Deficient' : 'Borderline',
-                deficiencyName: 'Low Hemoglobin/Iron Marker (Below Report Reference Range)',
-                possibleCauses: ['Low dietary iron', 'Absorption factors'],
-                commonSymptoms: ['Fatigue', 'Reduced stamina'],
-                recommendedFoods: ['Spinach', 'Lentils and beans', 'Pomegranate', 'Vitamin C-rich citrus'],
-                dietaryTips: 'Value fell below your printed lab reference range. Consult your doctor for proper evaluation.'
+              extractedBiomarkers.push({
+                name: entry.name,
+                category: entry.category,
+                value: numVal,
+                unit,
+                normalRange,
+                status,
+                explanation: entry.explanation,
+                clinicalSignificance
               });
+              break;
             }
           }
         }
