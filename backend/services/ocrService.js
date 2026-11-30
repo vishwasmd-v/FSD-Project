@@ -71,6 +71,7 @@ class OCRService {
     const ext = path.extname(filePath).toLowerCase();
     const isPdf = mimeType === 'application/pdf' || ext === '.pdf';
     const isImage = mimeType.startsWith('image/') || ['.png', '.jpg', '.jpeg', '.webp'].includes(ext);
+    const isText = mimeType.startsWith('text/') || ['.txt', '.md', '.csv', '.tsv'].includes(ext);
 
     if ((isPdf || isImage) && !this.validateSignature(filePath, ext)) {
       return {
@@ -83,7 +84,15 @@ class OCRService {
 
     try {
       let result;
-      if (isPdf) {
+      if (isText) {
+        const rawContent = fs.readFileSync(filePath, 'utf8');
+        result = {
+          success: true,
+          text: this.cleanText(rawContent),
+          pages: 1,
+          method: 'direct-text'
+        };
+      } else if (isPdf) {
         result = await this.extractFromPdf(filePath);
       } else if (isImage) {
         result = await this.extractFromImage(filePath);
@@ -92,7 +101,7 @@ class OCRService {
           success: false,
           text: '',
           method: 'unsupported',
-          error: 'Unsupported document format. Please upload PDF, JPG, JPEG, or PNG.'
+          error: 'Unsupported document format. Please upload PDF, JPG, PNG, TXT, or MD.'
         };
       }
 

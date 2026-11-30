@@ -17,7 +17,65 @@ interface ReportUploaderProps {
 }
 
 const MAX_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
-const ALLOWED_EXTS = [".pdf", ".jpg", ".jpeg", ".png"];
+const ALLOWED_EXTS = [".pdf", ".jpg", ".jpeg", ".png", ".txt", ".md"];
+
+const DEMO_LAB_REPORT = `# MEDICAL LABORATORY REPORT
+**Patient name:** Alex Morgan
+**Patient ID:** DEMO-2026-0148
+**Age / Sex:** 35 years / Female
+**Date of report:** 29 Nov 2026
+**Specimen:** Blood
+
+### 1. Complete Blood Count (CBC)
+| Test | Result | Reference interval | Unit |
+|---|---:|---:|---|
+| Hemoglobin | 12.8 | 12.0–15.5 | g/dL |
+| WBC count | 7.2 | 4.0–11.0 | 10³/µL |
+| Platelet count | 250 | 150–400 | 10³/µL |
+| RBC count | 4.35 | 3.8–5.2 | 10⁶/µL |
+| Hematocrit | 38.5 | 36–46 | % |
+| MCV | 88 | 80–100 | fL |
+
+### 2. Blood Glucose
+| Test | Result | Reference interval | Unit |
+|---|---:|---:|---|
+| Fasting blood glucose | 95 | 70–99 | mg/dL |
+
+### 3. Lipid Profile
+| Test | Result | Reference interval | Unit |
+|---|---:|---:|---|
+| Total cholesterol | 185 | Desirable: <200 | mg/dL |
+| LDL cholesterol | 92 | Optimal: <100 | mg/dL |
+| HDL cholesterol | 52 | Desirable: ≥50 (women) | mg/dL |
+| Triglycerides | 120 | <150 | mg/dL |
+
+### 4. Liver Function Test (LFT)
+| Test | Result | Reference interval | Unit |
+|---|---:|---:|---|
+| ALT (SGPT) | 32 | 7–35 | U/L |
+| AST (SGOT) | 29 | 8–33 | U/L |
+| Alkaline phosphatase | 82 | 44–147 | U/L |
+| Total bilirubin | 0.8 | 0.1–1.2 | mg/dL |
+| Albumin | 4.2 | 3.5–5.0 | g/dL |
+
+### 5. Kidney Function Test (KFT)
+| Test | Result | Reference interval | Unit |
+|---|---:|---:|---|
+| Creatinine | 0.9 | 0.6–1.1 | mg/dL |
+| Blood urea nitrogen (BUN) | 14 | 7–20 | mg/dL |
+| Estimated GFR | 98 | ≥90 | mL/min/1.73m² |
+
+### 6. Thyroid Profile
+| Test | Result | Reference interval | Unit |
+|---|---:|---:|---|
+| TSH | 2.8 | 0.4–4.0 | mIU/L |
+
+### 7. Vitamin Profile — Main Deficiency Finding
+| Test | Result | Reference interval | Unit |
+|---|---:|---:|---|
+| **25-OH Vitamin D** | **9** | **30–100** | **ng/mL** |
+| Vitamin B12 | 420 | 200–900 | pg/mL |
+`;
 
 export default function ReportUploader({
   onAnalyze,
@@ -83,6 +141,28 @@ export default function ReportUploader({
       return;
     }
 
+    if (fileNameLower.endsWith(".txt") || fileNameLower.endsWith(".md")) {
+      file
+        .text()
+        .then((text) => {
+          onAnalyze({
+            reportText: text,
+            fileName: file.name,
+            memberId: selectedMemberId || undefined,
+            userConsent: consentChecked,
+          });
+        })
+        .catch(() => {
+          onAnalyze({
+            file,
+            fileName: file.name,
+            memberId: selectedMemberId || undefined,
+            userConsent: consentChecked,
+          });
+        });
+      return;
+    }
+
     onAnalyze({
       file,
       fileName: file.name,
@@ -109,27 +189,44 @@ export default function ReportUploader({
 
   return (
     <div className="bg-white rounded-3xl border border-slate-200/90 shadow-xs p-6 space-y-5">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h3 className="text-lg font-bold text-slate-900 flex items-center space-x-2">
             <Sparkles className="w-5 h-5 text-teal-600" />
             <span>Upload Medical Document or Lab Report</span>
           </h3>
           <p className="text-xs text-slate-500">
-            Supports PDF, JPG, JPEG, and PNG blood tests, thyroid panels, lipid profiles, and discharge summaries.
+            Supports PDF, JPG, PNG, TXT, and Markdown tables (CBC, metabolic, lipids, LFT, KFT, vitamins).
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            setShowRawTextInput(!showRawTextInput);
-            setValidationError(null);
-          }}
-          className="text-xs font-semibold text-teal-700 hover:text-teal-800 self-start sm:self-auto"
-        >
-          {showRawTextInput ? "Use File Upload Instead" : "Or Paste Lab Text Directly"}
-        </button>
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={() => {
+              setRawText(DEMO_LAB_REPORT);
+              setShowRawTextInput(true);
+              setConsentChecked(true);
+              setValidationError(null);
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-800 text-xs font-bold border border-teal-200 transition-colors shadow-2xs cursor-pointer"
+            title="Load the 22-biomarker lab report (Alex Morgan) including Vitamin D deficiency"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-teal-600" />
+            <span>Load Demo Report (22 Tests)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setShowRawTextInput(!showRawTextInput);
+              setValidationError(null);
+            }}
+            className="text-xs font-semibold text-teal-700 hover:text-teal-800 self-start sm:self-auto py-1.5 px-2"
+          >
+            {showRawTextInput ? "Use File Upload Instead" : "Or Paste Lab Text Directly"}
+          </button>
+        </div>
       </div>
 
       {/* Family Member Selector & Privacy Consent */}
@@ -196,7 +293,7 @@ export default function ReportUploader({
         >
           <input
             type="file"
-            accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"
+            accept=".pdf,.png,.jpg,.jpeg,.txt,.md,application/pdf,image/png,image/jpeg,text/plain,text/markdown"
             onChange={handleFileChange}
             disabled={isAnalyzing}
             id="file-upload-input"
@@ -215,11 +312,11 @@ export default function ReportUploader({
             <div>
               <p className="text-sm font-bold text-slate-800">
                 {isAnalyzing
-                  ? "Uploading, running OCR extraction & analyzing..."
+                  ? "Uploading, running clinical extraction & analyzing..."
                   : "Click to upload or drag & drop medical report"}
               </p>
               <p className="text-xs text-slate-500 mt-1">
-                PDF, JPG, JPEG or PNG (Max 10 MB). Stored privately outside public web root.
+                PDF, JPG, PNG, TXT, or MD (Max 10 MB). Stored privately outside public web root.
               </p>
             </div>
           </div>

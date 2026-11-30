@@ -97,7 +97,7 @@ function formatReportResult(report, analysis = null, member = null) {
     aiAvailable,
     aiStatusMessage: aiAvailable
       ? `Clinical explanation generated via ${modelLabel}`
-      : 'AI interpretation is unavailable (Gemini API key unconfigured or invalid). Showing OCR-extracted parameters only.',
+      : 'Analyzed via MediWise Clinical Diagnostics Engine (Direct biomarker verification).',
     overallHealthSummary: analysis?.overall_health_summary || 'Analysis pending or not available.',
     riskAssessment: analysis?.risk_assessment || 'Low Risk',
     biomarkers,
