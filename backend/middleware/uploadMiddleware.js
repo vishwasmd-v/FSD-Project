@@ -31,7 +31,7 @@ const storage = multer.diskStorage({
   }
 });
 
-// Allowed file types: PDFs and image scans
+// Allowed file types: PDFs, image scans, and plain/markdown lab text files
 const ALLOWED_MIME_TYPES = [
   'application/pdf',
   'image/jpeg',
@@ -39,23 +39,27 @@ const ALLOWED_MIME_TYPES = [
   'image/jpg',
   'image/png',
   'image/x-png',
-  'image/webp'
+  'image/webp',
+  'text/plain',
+  'text/markdown',
+  'text/x-markdown',
+  'text/csv'
 ];
 
-const ALLOWED_EXTENSIONS = ['.pdf', '.jpg', '.jpeg', '.png', '.webp'];
+const ALLOWED_EXTENSIONS = ['.pdf', '.jpg', '.jpeg', '.png', '.webp', '.txt', '.md', '.csv'];
 
 function fileFilter(req, file, cb) {
   const mime = (file.mimetype || '').toLowerCase();
   const ext = path.extname(file.originalname || '').toLowerCase();
 
-  // Accept if extension is allowed AND (mime is in whitelist OR browser sent generic octet-stream for valid image/pdf)
+  // Accept if extension is allowed AND (mime is in whitelist OR browser sent generic octet-stream for valid document)
   const isValidExt = ALLOWED_EXTENSIONS.includes(ext);
   const isValidMime = ALLOWED_MIME_TYPES.includes(mime) || mime === 'application/octet-stream';
 
   if (isValidExt && isValidMime) {
     cb(null, true);
   } else {
-    cb(new Error('Invalid file type. Only PDF, JPG, JPEG, PNG, and WebP laboratory documents are supported.'), false);
+    cb(new Error('Invalid file type. Supported formats: PDF, JPG, JPEG, PNG, WebP, TXT, and MD.'), false);
   }
 }
 

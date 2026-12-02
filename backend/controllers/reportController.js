@@ -215,22 +215,24 @@ async function uploadReport(req, res, next) {
     // 3. Perform OCR Text Extraction
     const ocrResult = await ocrService.extractText(req.file.path, req.file.mimetype);
     const extractedText = ocrResult.text || '';
-    const ocrStatus = ocrResult.success ? 'completed' : 'failed';
+    const hasUsableOcrText = ocrResult.success && extractedText.trim().length >= 8;
+    const canUseGeminiVision = geminiService.canUseMultimodal();
+    const ocrStatus = hasUsableOcrText ? 'completed' : (canUseGeminiVision ? 'completed' : 'failed');
 
     await query(
       'UPDATE medical_reports SET extracted_text = ?, ocr_status = ? WHERE id = ?',
-      [extractedText, ocrStatus, reportId]
+      [extractedText || (canUseGeminiVision ? '[Processed directly via Gemini Multimodal Vision]' : ''), ocrStatus, reportId]
     );
 
-    if (!ocrResult.success || extractedText.trim().length < 8) {
+    if (!hasUsableOcrText && !canUseGeminiVision) {
       await query("UPDATE medical_reports SET ai_status = 'failed' WHERE id = ?", [reportId]);
       return res.status(422).json({
         success: false,
-        message: ocrResult.error || 'Unable to read this report. Please upload a clearer document.'
+        message: ocrResult.error || 'Unable to read this report. Please upload a clearer document or configure GEMINI_API_KEY for direct vision analysis.'
       });
     }
 
-    // 4. Perform Genuine Gemini AI Analysis (strictly without PII logging)
+    // 4. Perform Universal AI Analysis (Gemini Vision/Text or Groq fallback)
     const patientAge = member.date_of_birth 
       ? Math.floor((new Date() - new Date(member.date_of_birth)) / (365.25 * 24 * 60 * 60 * 1000)) 
       : null;
@@ -238,7 +240,9 @@ async function uploadReport(req, res, next) {
     const analysisOutput = await geminiService.analyzeReport(extractedText, {
       patientAge,
       gender: member.gender,
-      reportType: category
+      reportType: category,
+      filePath: req.file.path,
+      mimeType: req.file.mimetype
     });
 
     // 5. Persist AI Analysis in MySQL
@@ -337,7 +341,9 @@ async function analyzeReport(req, res, next) {
       patientName: report.member_name,
       patientAge,
       gender: report.gender,
-      reportType: report.report_type
+      reportType: report.report_type,
+      filePath: report.file_path,
+      mimeType: report.file_type
     });
 
     await query(

@@ -17,7 +17,7 @@ interface ReportUploaderProps {
 }
 
 const MAX_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
-const ALLOWED_EXTS = [".pdf", ".jpg", ".jpeg", ".png", ".txt", ".md"];
+const ALLOWED_EXTS = [".pdf", ".jpg", ".jpeg", ".png", ".webp", ".txt", ".md"];
 
 const DEMO_LAB_REPORT = `# MEDICAL LABORATORY REPORT
 **Patient name:** Alex Morgan
@@ -127,7 +127,7 @@ export default function ReportUploader({
     const fileNameLower = file.name.toLowerCase();
     const hasValidExt = ALLOWED_EXTS.some((ext) => fileNameLower.endsWith(ext));
     if (!hasValidExt) {
-      setValidationError("Unsupported file format. Please upload a PDF, JPG, JPEG, or PNG medical report.");
+      setValidationError("Unsupported file format. Supported formats: PDF, JPG, JPEG, PNG, WebP, TXT, or MD.");
       return;
     }
 
@@ -196,7 +196,7 @@ export default function ReportUploader({
             <span>Upload Medical Document or Lab Report</span>
           </h3>
           <p className="text-xs text-slate-500">
-            Supports PDF, JPG, PNG, TXT, and Markdown tables (CBC, metabolic, lipids, LFT, KFT, vitamins).
+            Supports any medical report: Blood panels, MRI/X-Ray/CT scans, prescriptions, discharge summaries (PDF, JPG, PNG, WebP, TXT, MD).
           </p>
         </div>
 
@@ -293,7 +293,7 @@ export default function ReportUploader({
         >
           <input
             type="file"
-            accept=".pdf,.png,.jpg,.jpeg,.txt,.md,application/pdf,image/png,image/jpeg,text/plain,text/markdown"
+            accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.md,application/pdf,image/png,image/jpeg,image/webp,text/plain,text/markdown"
             onChange={handleFileChange}
             disabled={isAnalyzing}
             id="file-upload-input"
@@ -316,7 +316,7 @@ export default function ReportUploader({
                   : "Click to upload or drag & drop medical report"}
               </p>
               <p className="text-xs text-slate-500 mt-1">
-                PDF, JPG, PNG, TXT, or MD (Max 10 MB). Stored privately outside public web root.
+                PDF, JPG, PNG, WebP, TXT, or MD (Max 10 MB). Stored privately outside public web root.
               </p>
             </div>
           </div>

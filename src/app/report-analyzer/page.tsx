@@ -80,25 +80,45 @@ export default function ReportAnalyzerPage() {
     setErrorMessage(null);
     try {
       if (payload.file) {
-        if (!getStoredToken()) {
-          throw new Error("Please sign in to your MediWise account before uploading private medical documents.");
-        }
         const formData = new FormData();
         formData.append("report", payload.file);
         if (payload.memberId) {
           formData.append("member_id", payload.memberId);
         }
-        formData.append("report_type", "Diagnostic Laboratory Report");
+        formData.append("report_type", "Medical Report");
         formData.append("user_consent", String(payload.userConsent));
 
-        const res = await reportsApi.uploadReport(formData);
-        if (res.success && res.data) {
-          setCurrentReport(res.data);
-          setSavedReports((prev) => [res.data, ...prev.filter((r) => r.id !== res.data.id)]);
+        if (getStoredToken()) {
+          try {
+            const res = await reportsApi.uploadReport(formData);
+            if (res.success && res.data) {
+              setCurrentReport(res.data);
+              setSavedReports((prev) => [res.data, ...prev.filter((r) => r.id !== res.data.id)]);
+              setFilterCategory("All");
+              return;
+            }
+          } catch (backendErr: any) {
+            // Fall through to Vercel Gemini multimodal endpoint if backend OCR failed
+            console.warn("Backend upload attempt failed, trying direct Gemini endpoint:", backendErr?.message);
+          }
+        }
+
+        const directRes = await fetch("/api/analyze-report", {
+          method: "POST",
+          body: formData,
+        });
+        const directData = await directRes.json();
+        if (directRes.ok && directData.success && directData.report) {
+          setCurrentReport(directData.report);
           setFilterCategory("All");
           return;
         }
-        throw new Error(res.message || "Failed to upload and analyze medical report.");
+        throw new Error(
+          directData.message ||
+            (getStoredToken()
+              ? "Failed to upload and analyze medical report."
+              : "Please sign in or ensure Gemini API key is configured for direct file analysis.")
+        );
       }
 
       if (payload.reportText) {

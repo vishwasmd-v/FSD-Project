@@ -13,10 +13,28 @@
  * - Rule-based clinical fallback parser when GEMINI_API_KEY is not configured or offline.
  */
 
+const fs = require('fs');
 const { GoogleGenAI } = require('@google/genai');
 
 const MANDATORY_DISCLAIMER = 
   'MediWise is an AI-powered educational healthcare assistant and does not provide clinical medical diagnosis or treatment prescriptions. Laboratory values must always be evaluated by a qualified healthcare professional in the context of your complete medical history.';
+
+const MULTIMODAL_MIME_TYPES = [
+  'image/png',
+  'image/jpeg',
+  'image/jpg',
+  'image/webp',
+  'application/pdf'
+];
+
+function safeParseJsonResponse(rawText) {
+  if (!rawText) throw new Error('Empty response from AI engine');
+  const cleaned = rawText
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/```\s*$/i, '')
+    .trim();
+  return JSON.parse(cleaned);
+}
 
 class GeminiService {
   constructor() {
@@ -27,135 +45,175 @@ class GeminiService {
       : (process.env.GEMINI_MODEL || 'gemini-2.5-flash');
     this.aiClient = null;
 
-    if (this.isConfigured() && !this.isGroq) {
+    if (this.hasGoogleGeminiKey()) {
       try {
-        this.aiClient = new GoogleGenAI({ apiKey: this.apiKey });
+        this.aiClient = new GoogleGenAI({ apiKey: this.getGoogleGeminiKey() });
       } catch (err) {
         console.warn('Failed to initialize Google GenAI client:', err.message);
       }
     }
   }
 
+  getGoogleGeminiKey() {
+    const key = process.env.GEMINI_API_KEY;
+    if (key && !key.startsWith('gsk_') && key !== 'your_gemini_api_key_here' && key !== 'your_google_gemini_api_key_here' && key.trim().length > 10) {
+      return key.trim();
+    }
+    return null;
+  }
+
+  getGroqKey() {
+    const groqEnv = process.env.GROQ_API_KEY;
+    if (groqEnv && groqEnv.startsWith('gsk_') && groqEnv.trim().length > 10) {
+      return groqEnv.trim();
+    }
+    const gemEnv = process.env.GEMINI_API_KEY;
+    if (gemEnv && gemEnv.startsWith('gsk_') && gemEnv.trim().length > 10) {
+      return gemEnv.trim();
+    }
+    return null;
+  }
+
+  hasGoogleGeminiKey() {
+    return Boolean(this.getGoogleGeminiKey());
+  }
+
+  canUseMultimodal() {
+    return this.hasGoogleGeminiKey();
+  }
+
   isConfigured() {
-    return Boolean(
-      this.apiKey && 
-      this.apiKey !== 'your_gemini_api_key_here' && 
-      this.apiKey.trim().length > 10
-    );
+    return Boolean(this.getGoogleGeminiKey() || this.getGroqKey());
   }
 
-  /**
-   * Analyzes extracted clinical text from laboratory reports
-   * @param {string} reportText - Extracted text from PDF or OCR scan
-   * @param {object} context - Patient context { patientName, patientAge, gender, reportType }
-   * @returns {Promise<object>} Structured ReportAnalysisResult
-   */
-  async analyzeReport(reportText, context = {}) {
-    if (!reportText || reportText.trim().length === 0) {
-      return this.generateEmptyFallback(context);
-    }
-
-    if (this.isConfigured()) {
-      // 1. Groq Cloud Engine (when gsk_ key is provided)
-      if (this.isGroq) {
-        try {
-          return await this.analyzeWithGroq(reportText, context);
-        } catch (error) {
-          console.warn(`Groq API call failed: ${error.message}. Engaging clinical rule-based fallback parser.`);
-          return this.analyzeWithFallback(reportText, context, `Groq API error: ${error.message}`);
-        }
-      }
-
-      // 2. Google Gemini GenAI SDK (when AIzaSy key is provided)
-      if (this.aiClient) {
-        try {
-          return await this.analyzeWithGemini(reportText, context);
-        } catch (error) {
-          console.warn(`Gemini API call failed: ${error.message}. Engaging clinical rule-based fallback parser.`);
-          return this.analyzeWithFallback(reportText, context, `Gemini API error: ${error.message}`);
-        }
-      }
-    }
-
-    // Default to deterministic clinical fallback if key is not configured
-    return this.analyzeWithFallback(reportText, context, 'Direct clinical extraction');
-  }
-
-  /**
-   * Calls Groq Cloud AI with structured JSON output & strict clinical safety rules
-   */
-  async analyzeWithGroq(reportText, context) {
-    const prompt = `
-You are a clinical laboratory assistant for MediWise. Analyze ONLY the extracted text from this patient's laboratory report.
+  buildUniversalMedicalPrompt(reportText, context = {}, hasAttachment = false) {
+    const cleanText = (reportText || '').trim();
+    return `
+You are a senior clinical medical document analyst for MediWise. Analyze the provided medical report thoroughly — whether it is a blood/urine/stool laboratory panel, lipid/thyroid/vitamin profile, radiology or imaging report (X-Ray, MRI, CT, Ultrasound, Echo), ECG, pathology/biopsy report, doctor prescription, or hospital discharge summary.
 
 PATIENT CONTEXT:
 - Age: ${context.patientAge ? context.patientAge + ' years' : 'Not specified'}
 - Gender: ${context.gender || 'Not specified'}
-- Report Category: ${context.reportType || 'General Diagnostic Panel'}
+- Submitted Category / Filename: ${context.reportType || 'General Medical Report'}
 
-EXTRACTED REPORT TEXT:
-"""
-${reportText}
-"""
+${hasAttachment ? 'ATTACHED DOCUMENT: Inspect the attached image or PDF document directly with high visual precision to read every single row, table cell, header, qualitative impression, and reference interval.' : ''}
+${cleanText ? `EXTRACTED TEXT CONTENT:\n"""\n${cleanText}\n"""` : '(No pre-extracted text — read the attached image/PDF directly.)'}
 
 STRICT MEDICAL SAFETY & ACCURACY RULES (MANDATORY):
-1. NEVER invent or assume any test values, units, or numbers not explicitly written in the EXTRACTED REPORT TEXT.
-2. NEVER invent reference ranges. Extract "normalRange" ONLY if a reference range is explicitly printed in the report next to the test. If no reference range is printed in the report, set "normalRange": "Not stated in report" and "status": "Not Determined".
-3. NEVER automatically add Vitamin D, Vitamin B12, Iron, or other deficiencies unless that specific biomarker test was explicitly present in the report AND measured below its printed reference range. If no deficiencies are evidenced in the report, "nutritionalInsights" MUST be an empty array [].
-4. NEVER diagnose diseases or prescribe medications/dosages.
-5. Clearly distinguish extracted report values from general educational explanations. If insufficient information is present, explicitly state that it could not be determined from the report.
+1. NEVER invent or fabricate any test names, measured values, units, or findings that do not appear in the report.
+2. NEVER invent numeric reference ranges. For lab parameters, extract "normalRange" ONLY if a reference range is explicitly stated in the report; otherwise set "normalRange": "Not stated in report" and "status": "Not Determined".
+3. For non-numeric / qualitative medical findings (e.g. Radiology impressions like "L4-L5 disc bulge", ECG "Normal sinus rhythm", Serology "Non-Reactive", or Prescription medications): still include each key clinical finding in the "biomarkers" array! Put the finding summary in "value", set "unit": "", set "normalRange" to "Qualitative Finding" (or stated clinical baseline), and set "status" to "Normal" (if unremarkable/negative/normal), "High"/"Low"/"Critical" (if abnormal/concerning), or "Not Determined" (if informational).
+4. NEVER assume deficiencies (Vitamin D, B12, Iron, etc.) unless explicitly evidenced in the report. If none are evidenced, return "nutritionalInsights": [].
+5. NEVER issue a formal diagnosis or prescribe medication dosages. Use clear, empathetic educational language.
 
 OUTPUT FORMAT REQUIREMENTS:
 Output ONLY valid JSON conforming strictly to this structure:
 {
-  "reportType": "Report title detected from text (or 'Diagnostic Laboratory Report')",
-  "overallHealthSummary": "2-3 clear sentences summarizing ONLY the explicitly extracted findings and whether values are within or outside the report's printed reference ranges.",
+  "reportType": "Specific medical report title detected (e.g., 'Complete Blood Count & Vitamin Panel', 'Brain MRI Report', 'Lipid Profile', 'Discharge Summary')",
+  "overallHealthSummary": "2-4 clear sentences summarizing the key findings from this document in plain, patient-friendly language.",
   "riskAssessment": "Low Risk" | "Moderate Risk" | "High Risk Attention Needed",
   "biomarkers": [
     {
-      "name": "Exact parameter name from report",
-      "category": "Complete Blood Count | Metabolic & Glucose | Lipid Profile | Liver Function | Kidney Function | Thyroid Profile | Vitamins & Minerals | General",
-      "value": 12.5,
-      "unit": "g/dL",
-      "normalRange": "12.0 - 15.5 (or exact range string from report)",
+      "name": "Exact test, parameter, anatomical region, or clinical section name",
+      "category": "Panel or department (e.g. Complete Blood Count, Lipid Profile, Liver Function, Kidney Function, Thyroid Profile, Vitamins & Minerals, Radiology & Imaging, Cardiology, Pathology, Medication / Prescription, General Clinical)",
+      "value": "Measured numeric value OR concise qualitative finding text",
+      "unit": "Unit from report (or empty string if qualitative/not applicable)",
+      "normalRange": "Exact reference range printed in report, 'Qualitative Finding', or 'Not stated in report'",
       "status": "Normal" | "Low" | "High" | "Critical" | "Not Determined",
-      "explanation": "Brief plain-language explanation of what this biomarker measures.",
-      "clinicalSignificance": "Educational explanation of what this specific measured value means relative to printed ranges."
+      "explanation": "One plain-language sentence explaining what this parameter or finding means.",
+      "clinicalSignificance": "Objective interpretation compared with the report's reference range or clinical context."
     }
   ],
   "nutritionalInsights": [
     {
-      "nutrient": "Name of nutrient (e.g. Vitamin D3, Vitamin B12, Iron)",
-      "status": "Deficient" | "Borderline",
-      "deficiencyName": "Clinical name of deficiency",
-      "possibleCauses": ["Possible cause 1", "Possible cause 2"],
-      "commonSymptoms": ["Symptom 1", "Symptom 2"],
-      "recommendedFoods": ["Food 1", "Food 2", "Food 3"],
-      "dietaryTips": "Educational dietary guidance (always recommending professional physician consultation)."
+      "nutrient": "Only include if explicitly tested and below reference range",
+      "status": "Borderline" | "Deficient",
+      "deficiencyName": "Descriptive note based ONLY on lab value",
+      "possibleCauses": ["General educational cause 1", "Cause 2"],
+      "commonSymptoms": ["General symptom 1", "Symptom 2"],
+      "recommendedFoods": ["Whole food 1", "Food 2", "Food 3"],
+      "dietaryTips": "Safe general nutrition tip; advise consulting physician before supplements."
     }
   ],
-  "recommendedSpecialist": "General Physician | Endocrinologist | Cardiologist | Nephrologist | etc.",
+  "recommendedSpecialist": "Most relevant medical specialist for these findings (or 'General Physician')",
   "suggestedQuestionsForDoctor": [
-    "Question 1 for physician",
-    "Question 2 for physician"
+    "3 to 4 tailored questions the patient can ask their doctor based on these exact results."
   ],
   "actionableFollowUps": [
-    "Next step 1",
-    "Next step 2"
+    "2 to 4 practical, non-prescriptive next steps."
   ]
 }
 `;
+  }
+
+  /**
+   * Analyzes clinical text and/or multimodal image/PDF file from ANY medical report
+   * @param {string} reportText - Extracted text from PDF, TXT, or OCR scan
+   * @param {object} context - { patientName, patientAge, gender, reportType, filePath, mimeType, base64Data }
+   * @returns {Promise<object>} Structured ReportAnalysisResult
+   */
+  async analyzeReport(reportText, context = {}) {
+    const hasFile = Boolean(
+      (context.filePath && fs.existsSync(context.filePath)) || context.base64Data
+    );
+    const hasText = Boolean(reportText && reportText.trim().length > 0);
+
+    if (!hasText && !hasFile) {
+      return this.generateEmptyFallback(context);
+    }
+
+    // 1. Prefer Google Gemini (supports BOTH text AND direct multimodal Vision on images/PDFs)
+    const googleKey = this.getGoogleGeminiKey();
+    if (googleKey) {
+      if (!this.aiClient) {
+        try {
+          this.aiClient = new GoogleGenAI({ apiKey: googleKey });
+        } catch (err) {
+          console.warn('Failed to initialize Google GenAI client:', err.message);
+        }
+      }
+      if (this.aiClient) {
+        try {
+          return await this.analyzeWithGemini(reportText, context);
+        } catch (error) {
+          console.warn(`Gemini API call failed: ${error.message}. Trying fallback engine.`);
+        }
+      }
+    }
+
+    // 2. Groq Cloud AI fallback when GROQ_API_KEY (gsk_...) is available and text exists
+    const groqKey = this.getGroqKey();
+    if (groqKey && hasText) {
+      try {
+        return await this.analyzeWithGroq(reportText, context, groqKey);
+      } catch (error) {
+        console.warn(`Groq API call failed: ${error.message}. Engaging clinical rule-based fallback parser.`);
+        return this.analyzeWithFallback(reportText, context, `AI error: ${error.message}`);
+      }
+    }
+
+    // 3. Deterministic clinical fallback if no AI key succeeded
+    return this.analyzeWithFallback(reportText || '', context, 'Direct clinical extraction');
+  }
+
+  /**
+   * Calls Groq Cloud AI with structured JSON output & universal clinical prompt
+   */
+  async analyzeWithGroq(reportText, context, groqKeyOverride = null) {
+    const apiKey = groqKeyOverride || this.getGroqKey();
+    const model = process.env.GROQ_MODEL || 'openai/gpt-oss-120b';
+    const prompt = this.buildUniversalMedicalPrompt(reportText, context, false);
 
     const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
       headers: {
-        'Authorization': `Bearer ${this.apiKey}`,
+        'Authorization': `Bearer ${apiKey}`,
         'Content-Type': 'application/json'
       },
       body: JSON.stringify({
-        model: this.modelName,
+        model,
         messages: [
-          { role: 'system', content: 'You are a clinical laboratory assistant for MediWise. Respond ONLY in valid JSON matching the schema.' },
+          { role: 'system', content: 'You are a clinical medical report analyst for MediWise. Respond ONLY in valid JSON matching the requested schema.' },
           { role: 'user', content: prompt }
         ],
         response_format: { type: 'json_object' },
@@ -169,8 +227,7 @@ Output ONLY valid JSON conforming strictly to this structure:
     }
 
     const data = await res.json();
-    const rawJsonText = data.choices[0].message.content;
-    const parsed = JSON.parse(rawJsonText);
+    const parsed = safeParseJsonResponse(data.choices?.[0]?.message?.content);
 
     const biomarkers = Array.isArray(parsed.biomarkers) ? parsed.biomarkers : [];
     const normalCount = biomarkers.filter(b => b.status === 'Normal').length;
@@ -182,86 +239,71 @@ Output ONLY valid JSON conforming strictly to this structure:
       normalCount,
       abnormalCount,
       aiAvailable: true,
-      aiStatusMessage: `Clinical synthesis generated via Groq AI (${this.modelName})`,
+      aiStatusMessage: `Clinical synthesis generated via AI (${model})`,
       medicalDisclaimer: MANDATORY_DISCLAIMER,
-      geminiModelUsed: `Groq Cloud (${this.modelName})`
+      geminiModelUsed: `Groq Cloud (${model})`
     };
   }
 
   /**
-   * Calls Google Gemini with structured JSON output & strict clinical safety rules
+   * Calls Google Gemini (multimodal image/PDF OR text) with structured JSON output
    */
-  async analyzeWithGemini(reportText, context) {
-    const prompt = `
-You are a clinical laboratory assistant for MediWise. Analyze ONLY the extracted text from this patient's laboratory report.
+  async analyzeWithGemini(reportText, context = {}) {
+    const mimeType = (context.mimeType || '').toLowerCase();
+    const isMultimodalMime = MULTIMODAL_MIME_TYPES.includes(mimeType);
+    let base64Data = context.base64Data || null;
 
-PATIENT CONTEXT:
-- Age: ${context.patientAge ? context.patientAge + ' years' : 'Not specified'}
-- Gender: ${context.gender || 'Not specified'}
-- Report Category: ${context.reportType || 'General Diagnostic Panel'}
-
-EXTRACTED REPORT TEXT:
-"""
-${reportText}
-"""
-
-STRICT MEDICAL SAFETY & ACCURACY RULES (MANDATORY):
-1. NEVER invent or assume any test values, units, or numbers not explicitly written in the EXTRACTED REPORT TEXT.
-2. NEVER invent reference ranges. Extract "normalRange" ONLY if a reference range is explicitly printed in the report next to the test. If no reference range is printed in the report, set "normalRange": "Not stated in report" and "status": "Not Determined".
-3. NEVER automatically add Vitamin D, Vitamin B12, Iron, or other deficiencies unless that specific biomarker test was explicitly present in the report AND measured below its printed reference range. If no deficiencies are evidenced in the report, "nutritionalInsights" MUST be an empty array [].
-4. NEVER diagnose diseases or prescribe medications/dosages.
-5. Clearly distinguish extracted report values from general educational explanations. If insufficient information is present, explicitly state that it could not be determined from the report.
-
-OUTPUT FORMAT REQUIREMENTS:
-Output ONLY valid JSON conforming strictly to this structure:
-{
-  "reportType": "Report title detected from text (or 'Diagnostic Laboratory Report')",
-  "overallHealthSummary": "2-3 clear sentences summarizing ONLY the explicitly extracted findings and whether values are within or outside the report's printed reference ranges.",
-  "riskAssessment": "Low Risk" | "Moderate Risk" | "High Risk Attention Needed",
-  "biomarkers": [
-    {
-      "name": "Exact parameter name from report",
-      "category": "Department (e.g. Complete Blood Count, Lipid Profile, Metabolic)",
-      "value": "Exact measured value from report",
-      "unit": "Unit from report (or empty string if missing)",
-      "normalRange": "Exact reference range printed in report, or 'Not stated in report'",
-      "status": "Normal" | "Low" | "High" | "Critical" | "Not Determined",
-      "explanation": "One plain-language educational sentence explaining what this test measures.",
-      "clinicalSignificance": "Objective comparison against the report's stated range (or state that significance cannot be determined if range is missing)."
+    if (!base64Data && isMultimodalMime && context.filePath && fs.existsSync(context.filePath)) {
+      base64Data = fs.readFileSync(context.filePath).toString('base64');
     }
-  ],
-  "nutritionalInsights": [
-    {
-      "nutrient": "Only include if explicitly tested and below printed reference range",
-      "status": "Borderline" | "Deficient",
-      "deficiencyName": "Descriptive note based ONLY on lab value (never a formal diagnosis)",
-      "possibleCauses": ["General educational cause 1", "Cause 2"],
-      "commonSymptoms": ["General symptom 1", "Symptom 2"],
-      "recommendedFoods": ["Whole food 1", "Food 2", "Food 3"],
-      "dietaryTips": "Safe general nutrition tip; advise consulting physician before supplements."
-    }
-  ],
-  "recommendedSpecialist": "Relevant specialist (or 'General Physician')",
-  "suggestedQuestionsForDoctor": [
-    "3 to 4 questions specifically tailored to the actual extracted results in this report."
-  ],
-  "actionableFollowUps": [
-    "2 to 3 safe, non-prescriptive next steps (e.g. share this report with your consulting physician)."
-  ]
-}
-`;
 
-    const response = await this.aiClient.models.generateContent({
-      model: this.modelName,
-      contents: prompt,
-      config: {
-        temperature: 0.0,
-        responseMimeType: 'application/json'
+    const hasAttachment = Boolean(base64Data && isMultimodalMime);
+    const prompt = this.buildUniversalMedicalPrompt(reportText, context, hasAttachment);
+
+    const contents = hasAttachment
+      ? [
+          {
+            inlineData: {
+              data: base64Data,
+              mimeType
+            }
+          },
+          { text: prompt }
+        ]
+      : prompt;
+
+    const configuredModel = process.env.GEMINI_MODEL && !process.env.GEMINI_MODEL.startsWith('openai/')
+      ? process.env.GEMINI_MODEL
+      : 'gemini-2.5-flash';
+    const candidateModels = Array.from(new Set([configuredModel, 'gemini-2.5-flash', 'gemini-2.0-flash']));
+
+    let response = null;
+    let modelUsed = configuredModel;
+    let lastError = null;
+
+    for (const modelCandidate of candidateModels) {
+      try {
+        response = await this.aiClient.models.generateContent({
+          model: modelCandidate,
+          contents,
+          config: {
+            temperature: 0.0,
+            responseMimeType: 'application/json'
+          }
+        });
+        modelUsed = modelCandidate;
+        break;
+      } catch (err) {
+        lastError = err;
+        console.warn(`Gemini model ${modelCandidate} failed: ${err.message}`);
       }
-    });
+    }
 
-    const rawJsonText = response.text;
-    const parsed = JSON.parse(rawJsonText);
+    if (!response) {
+      throw lastError || new Error('All Gemini model candidates failed');
+    }
+
+    const parsed = safeParseJsonResponse(response.text);
 
     // Compute counts
     const biomarkers = Array.isArray(parsed.biomarkers) ? parsed.biomarkers : [];
@@ -274,9 +316,9 @@ Output ONLY valid JSON conforming strictly to this structure:
       normalCount,
       abnormalCount,
       aiAvailable: true,
-      aiStatusMessage: `Analyzed using ${this.modelName}`,
+      aiStatusMessage: `Analyzed using Google Gemini (${modelUsed}${hasAttachment ? ' Multimodal Vision' : ''})`,
       medicalDisclaimer: MANDATORY_DISCLAIMER,
-      geminiModelUsed: `${this.modelName} (Official GenAI API)`
+      geminiModelUsed: `${modelUsed} (Google Gemini API)`
     };
   }
 

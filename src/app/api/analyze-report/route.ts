@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
+import { GoogleGenAI } from "@google/genai";
 import { Biomarker, NutritionalInsight, ReportAnalysisResult } from "@/types";
 
 const MANDATORY_DISCLAIMER =
   "MediWise is an AI-powered educational healthcare assistant and does not provide formal medical diagnosis or treatment prescriptions. Laboratory values must always be evaluated by a qualified healthcare professional.";
 
-// Clinical Dictionary for department, standardized units, and plain-language explanations
 const CLINICAL_DICT: Record<string, { name: string; category: string; unit: string; explanation: string }> = {
   "hemoglobin": { name: "Hemoglobin (Hb)", category: "Complete Blood Count", unit: "g/dL", explanation: "Protein in red blood cells that transports oxygen from lungs to body tissues." },
   "wbc": { name: "WBC Count (Leukocytes)", category: "Complete Blood Count", unit: "10³/µL", explanation: "White blood cells essential for fighting infections and immune function." },
@@ -36,11 +36,234 @@ const CLINICAL_DICT: Record<string, { name: string; category: string; unit: stri
   "ferritin": { name: "Serum Ferritin", category: "Iron Profile", unit: "ng/mL", explanation: "Protein that stores iron inside body cells, reflecting total iron reserves." },
 };
 
+function getGoogleGeminiKey(): string | null {
+  const key = process.env.GEMINI_API_KEY;
+  if (
+    key &&
+    !key.startsWith("gsk_") &&
+    key !== "your_gemini_api_key_here" &&
+    key !== "your_google_gemini_api_key_here" &&
+    key.trim().length > 10
+  ) {
+    return key.trim();
+  }
+  return null;
+}
+
+function getGroqKey(): string | null {
+  const groqKey = process.env.GROQ_API_KEY;
+  if (groqKey && groqKey.startsWith("gsk_") && groqKey.trim().length > 10) {
+    return groqKey.trim();
+  }
+  const gemKey = process.env.GEMINI_API_KEY;
+  if (gemKey && gemKey.startsWith("gsk_") && gemKey.trim().length > 10) {
+    return gemKey.trim();
+  }
+  return null;
+}
+
+function buildUniversalPrompt(reportText: string, fileName: string, hasAttachment: boolean): string {
+  return `
+You are a senior clinical medical document analyst for MediWise. Analyze the provided medical report thoroughly — whether it is a blood/urine/stool laboratory panel, lipid/thyroid/vitamin profile, radiology or imaging report (X-Ray, MRI, CT, Ultrasound, Echo), ECG, pathology/biopsy report, doctor prescription, or hospital discharge summary.
+
+DOCUMENT NAME: ${fileName}
+${hasAttachment ? "ATTACHED DOCUMENT: Inspect the attached image or PDF directly with high visual precision to read every row, table cell, header, qualitative impression, and reference interval." : ""}
+${reportText.trim() ? `REPORT TEXT CONTENT:\n"""\n${reportText.trim()}\n"""` : "(Read the attached document image/PDF directly.)"}
+
+STRICT MEDICAL SAFETY & ACCURACY RULES (MANDATORY):
+1. NEVER invent or fabricate any test names, measured values, units, or findings not present in the report.
+2. NEVER invent numeric reference ranges. Extract "normalRange" ONLY if explicitly stated in the report; otherwise set "normalRange": "Not stated in report" and "status": "Not Determined".
+3. For non-numeric or qualitative medical findings (e.g. Radiology impressions, ECG findings, Serology "Non-Reactive", or Prescriptions), still include each key clinical finding in the "biomarkers" array with the concise finding in "value", "unit": "", "normalRange": "Qualitative Finding", and appropriate "status" ("Normal", "High", "Low", "Critical", or "Not Determined").
+4. NEVER assume deficiencies unless explicitly evidenced in the report. If none are evidenced, return "nutritionalInsights": [].
+5. NEVER issue a formal medical diagnosis or prescribe medication dosages.
+
+Output ONLY valid JSON matching this schema:
+{
+  "reportType": "Specific medical report title detected",
+  "patientName": "Patient name if stated in the document, else 'Submitted Lab Report'",
+  "overallHealthSummary": "2-4 clear sentences summarizing key findings in plain, patient-friendly language.",
+  "riskAssessment": "Low Risk" | "Moderate Risk" | "High Risk Attention Needed",
+  "biomarkers": [
+    {
+      "name": "Exact test, parameter, anatomical region, or finding name",
+      "category": "Department or panel name",
+      "value": "Measured numeric value OR concise qualitative finding text",
+      "unit": "Unit or empty string",
+      "normalRange": "Printed reference range, 'Qualitative Finding', or 'Not stated in report'",
+      "status": "Normal" | "Low" | "High" | "Critical" | "Not Determined",
+      "explanation": "One plain-language sentence explaining what this measures or represents.",
+      "clinicalSignificance": "Objective comparison against the stated range or clinical context."
+    }
+  ],
+  "nutritionalInsights": [
+    {
+      "nutrient": "Nutrient name",
+      "status": "Borderline" | "Deficient",
+      "deficiencyName": "Descriptive finding name",
+      "possibleCauses": ["Cause 1", "Cause 2"],
+      "commonSymptoms": ["Symptom 1", "Symptom 2"],
+      "recommendedFoods": ["Food 1", "Food 2", "Food 3"],
+      "dietaryTips": "Safe nutrition guidance; advise consulting physician before supplements."
+    }
+  ],
+  "recommendedSpecialist": "Relevant specialist or 'General Physician'",
+  "suggestedQuestionsForDoctor": ["Question 1", "Question 2", "Question 3"],
+  "actionableFollowUps": ["Next step 1", "Next step 2", "Next step 3"]
+}
+`;
+}
+
+function safeParseJson(rawText: string) {
+  const cleaned = rawText.replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/i, "").trim();
+  return JSON.parse(cleaned);
+}
+
+async function analyzeWithGeminiAI(
+  reportText: string,
+  fileName: string,
+  attachment?: { base64: string; mimeType: string }
+): Promise<ReportAnalysisResult | null> {
+  const googleKey = getGoogleGeminiKey();
+  if (!googleKey) return null;
+
+  const ai = new GoogleGenAI({ apiKey: googleKey });
+  const hasAttachment = Boolean(attachment?.base64 && attachment?.mimeType);
+  const prompt = buildUniversalPrompt(reportText, fileName, hasAttachment);
+
+  const contents: any = hasAttachment && attachment
+    ? [{ inlineData: { data: attachment.base64, mimeType: attachment.mimeType } }, { text: prompt }]
+    : prompt;
+
+  const configuredModel =
+    process.env.GEMINI_MODEL && !process.env.GEMINI_MODEL.startsWith("openai/")
+      ? process.env.GEMINI_MODEL
+      : "gemini-2.5-flash";
+  const candidateModels = Array.from(new Set([configuredModel, "gemini-2.5-flash", "gemini-2.0-flash"]));
+
+  let responseText: string | undefined;
+  let usedModel = configuredModel;
+
+  for (const model of candidateModels) {
+    try {
+      const response = await ai.models.generateContent({
+        model,
+        contents,
+        config: {
+          temperature: 0.0,
+          responseMimeType: "application/json",
+        },
+      });
+      responseText = response.text;
+      usedModel = model;
+      break;
+    } catch (err: any) {
+      console.warn(`Vercel Gemini (${model}) error:`, err?.message);
+    }
+  }
+
+  if (!responseText) return null;
+
+  const parsed = safeParseJson(responseText);
+  const biomarkers: Biomarker[] = Array.isArray(parsed.biomarkers) ? parsed.biomarkers : [];
+  const normalCount = biomarkers.filter((b) => b.status === "Normal").length;
+  const abnormalCount = biomarkers.filter(
+    (b) => b.status === "Low" || b.status === "High" || b.status === "Critical"
+  ).length;
+
+  return {
+    id: `gemini-${Date.now()}`,
+    fileName,
+    fileSize: attachment ? `${Math.round((attachment.base64.length * 3) / 4)} B` : `${Buffer.byteLength(reportText, "utf8")} B`,
+    uploadDate: new Date().toISOString().split("T")[0],
+    patientName: parsed.patientName || "Submitted Lab Report",
+    reportType: parsed.reportType || "Medical Report Analysis",
+    overallHealthSummary: parsed.overallHealthSummary || "Medical report analyzed via Google Gemini AI.",
+    riskAssessment: parsed.riskAssessment || "Low Risk",
+    normalCount,
+    abnormalCount,
+    biomarkers,
+    nutritionalInsights: Array.isArray(parsed.nutritionalInsights) ? parsed.nutritionalInsights : [],
+    recommendedSpecialist: parsed.recommendedSpecialist || "General Physician",
+    suggestedQuestionsForDoctor: Array.isArray(parsed.suggestedQuestionsForDoctor)
+      ? parsed.suggestedQuestionsForDoctor
+      : ["Can you review these findings alongside my clinical history?"],
+    actionableFollowUps: Array.isArray(parsed.actionableFollowUps)
+      ? parsed.actionableFollowUps
+      : ["Share this report with your consulting physician."],
+    medicalDisclaimer: MANDATORY_DISCLAIMER,
+    aiAvailable: true,
+    aiStatusMessage: `Analyzed using Google Gemini (${usedModel}${hasAttachment ? " Multimodal Vision" : ""})`,
+    extracted_text_preview: reportText ? reportText.slice(0, 600) : undefined,
+  };
+}
+
+async function analyzeWithGroqAI(reportText: string, fileName: string): Promise<ReportAnalysisResult | null> {
+  const groqKey = getGroqKey();
+  if (!groqKey || !reportText.trim()) return null;
+
+  const model = process.env.GROQ_MODEL || "openai/gpt-oss-120b";
+  const prompt = buildUniversalPrompt(reportText, fileName, false);
+
+  const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${groqKey}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      model,
+      messages: [
+        { role: "system", content: "You are a clinical medical report analyst for MediWise. Respond ONLY in valid JSON." },
+        { role: "user", content: prompt },
+      ],
+      response_format: { type: "json_object" },
+      temperature: 0.0,
+    }),
+  });
+
+  if (!res.ok) return null;
+  const data = await res.json();
+  const content = data?.choices?.[0]?.message?.content;
+  if (!content) return null;
+
+  const parsed = safeParseJson(content);
+  const biomarkers: Biomarker[] = Array.isArray(parsed.biomarkers) ? parsed.biomarkers : [];
+  const normalCount = biomarkers.filter((b) => b.status === "Normal").length;
+  const abnormalCount = biomarkers.filter(
+    (b) => b.status === "Low" || b.status === "High" || b.status === "Critical"
+  ).length;
+
+  return {
+    id: `groq-${Date.now()}`,
+    fileName,
+    fileSize: `${Buffer.byteLength(reportText, "utf8")} B`,
+    uploadDate: new Date().toISOString().split("T")[0],
+    patientName: parsed.patientName || "Submitted Lab Report",
+    reportType: parsed.reportType || "Medical Report Analysis",
+    overallHealthSummary: parsed.overallHealthSummary || "Medical report analyzed via AI.",
+    riskAssessment: parsed.riskAssessment || "Low Risk",
+    normalCount,
+    abnormalCount,
+    biomarkers,
+    nutritionalInsights: Array.isArray(parsed.nutritionalInsights) ? parsed.nutritionalInsights : [],
+    recommendedSpecialist: parsed.recommendedSpecialist || "General Physician",
+    suggestedQuestionsForDoctor: Array.isArray(parsed.suggestedQuestionsForDoctor)
+      ? parsed.suggestedQuestionsForDoctor
+      : ["Can you review these findings alongside my clinical history?"],
+    actionableFollowUps: Array.isArray(parsed.actionableFollowUps)
+      ? parsed.actionableFollowUps
+      : ["Share this report with your consulting physician."],
+    medicalDisclaimer: MANDATORY_DISCLAIMER,
+    aiAvailable: true,
+    aiStatusMessage: `Clinical synthesis generated via AI (${model})`,
+    extracted_text_preview: reportText.slice(0, 600),
+  };
+}
+
 function parseRange(rawRange?: string): { normalRange: string; minRef: number | null; maxRef: number | null } {
   if (!rawRange) return { normalRange: "Not stated in report", minRef: null, maxRef: null };
   const cleaned = rawRange.trim();
 
-  // Range formats: "12.0–15.5", "12.0 - 15.5", "30-100", "4.0 to 11.0"
   const rangeMatch = cleaned.match(/([0-9]+\.?[0-9]*)\s*(?:-|–|—|to)\s*([0-9]+\.?[0-9]*)/i);
   if (rangeMatch) {
     const minRef = parseFloat(rangeMatch[1]);
@@ -48,14 +271,12 @@ function parseRange(rawRange?: string): { normalRange: string; minRef: number | 
     return { normalRange: `${minRef} - ${maxRef}`, minRef, maxRef };
   }
 
-  // Format: "<200", "< 150", "Desirable: <200", "Optimal: <100"
   const ltMatch = cleaned.match(/(?:<|≤|less than)\s*([0-9]+\.?[0-9]*)/i);
   if (ltMatch) {
     const maxRef = parseFloat(ltMatch[1]);
     return { normalRange: `< ${maxRef}`, minRef: 0, maxRef };
   }
 
-  // Format: "≥50", ">= 90", "Desirable: ≥50"
   const gtMatch = cleaned.match(/(?:≥|>=|>|greater than)\s*([0-9]+\.?[0-9]*)/i);
   if (gtMatch) {
     const minRef = parseFloat(gtMatch[1]);
@@ -101,251 +322,318 @@ function evaluateStatus(
   };
 }
 
-export async function POST(request: Request) {
-  try {
-    const body = await request.json();
-    const { reportText, fileName = "Pasted_Lab_Report.txt", userConsent } = body;
+function analyzeWithDeterministicParser(reportText: string, fileName: string): ReportAnalysisResult {
+  const lines = reportText.split("\n").map((l) => l.trim()).filter(Boolean);
+  const detectedBiomarkers: Biomarker[] = [];
+  const nutritionalInsights: NutritionalInsight[] = [];
 
-    if (!userConsent) {
-      return NextResponse.json(
-        { success: false, message: "Patient consent is required before analyzing medical report text." },
-        { status: 400 }
-      );
+  let patientName = "Submitted Lab Text";
+  for (const line of lines) {
+    const cleanLine = line.replace(/\*+/g, "").trim();
+    const pMatch = cleanLine.match(/(?:patient(?:\s*name)?)\s*[:=]\s*([A-Za-z\s]+?)(?:\s*\(|\s*\||\s*DEMO|$)/i);
+    if (pMatch && pMatch[1].trim()) {
+      patientName = pMatch[1].trim();
+      break;
     }
+  }
 
-    if (!reportText || typeof reportText !== "string" || reportText.trim().length < 5) {
-      return NextResponse.json(
-        { success: false, message: "Unable to read this report. Please provide legible laboratory text or upload a clearer document." },
-        { status: 400 }
-      );
-    }
+  for (const line of lines) {
+    if (line.startsWith("|") && line.endsWith("|")) {
+      const cols = line
+        .split("|")
+        .map((c) => c.trim().replace(/^\*+|\*+$/g, ""))
+        .filter((c) => c.length > 0);
 
-    const lines = reportText.split("\n").map((l) => l.trim()).filter(Boolean);
-    const detectedBiomarkers: Biomarker[] = [];
-    const nutritionalInsights: NutritionalInsight[] = [];
+      if (cols.length >= 2 && !cols[0].toLowerCase().includes("test") && !cols[0].includes("---")) {
+        const rawName = cols[0];
+        const rawVal = cols[1];
+        const rawRange = cols.length >= 3 ? cols[2] : "";
+        const rawUnit = cols.length >= 4 ? cols[3] : "";
 
-    // Extract patient metadata if present
-    let patientName = "Submitted Lab Text";
-    for (const line of lines) {
-      const cleanLine = line.replace(/\*+/g, "").trim();
-      const pMatch = cleanLine.match(/(?:patient(?:\s*name)?)\s*[:=]\s*([A-Za-z\s]+?)(?:\s*\(|\s*\||\s*DEMO|$)/i);
-      if (pMatch && pMatch[1].trim()) {
-        patientName = pMatch[1].trim();
-        break;
+        const numVal = parseFloat(rawVal);
+        if (!isNaN(numVal)) {
+          const lowerName = rawName.toLowerCase();
+          const matchedKey = Object.keys(CLINICAL_DICT).find((k) => lowerName.includes(k));
+          const dictEntry = matchedKey ? CLINICAL_DICT[matchedKey] : null;
+
+          const testName = dictEntry ? dictEntry.name : rawName;
+          const category = dictEntry ? dictEntry.category : "General Diagnostic Panel";
+          const unit = rawUnit || (dictEntry ? dictEntry.unit : "");
+          const explanation = dictEntry ? dictEntry.explanation : `Evaluates ${rawName} concentration.`;
+
+          const { normalRange, minRef, maxRef } = parseRange(rawRange);
+          const { status, clinicalSignificance } = evaluateStatus(numVal, minRef, maxRef, unit, normalRange);
+
+          if (!detectedBiomarkers.some((b) => b.name === testName)) {
+            detectedBiomarkers.push({
+              name: testName,
+              category,
+              value: numVal,
+              unit,
+              normalRange,
+              status,
+              explanation,
+              clinicalSignificance,
+            });
+
+            if (testName.toLowerCase().includes("vitamin d") && (status === "Low" || status === "Critical")) {
+              nutritionalInsights.push({
+                nutrient: "Vitamin D3 (Cholecalciferol)",
+                status: status === "Critical" ? "Deficient" : "Borderline",
+                deficiencyName: "Vitamin D Deficiency (Markedly Low)",
+                possibleCauses: [
+                  "Insufficient direct sunlight exposure",
+                  "Limited dietary intake of fortified foods",
+                  "Reduced skin synthesis or gastrointestinal absorption",
+                ],
+                commonSymptoms: [
+                  "Fatigue and reduced stamina",
+                  "Bone, joint, or lower back discomfort",
+                  "Muscle weakness",
+                  "Frequent respiratory infections",
+                ],
+                recommendedFoods: [
+                  "Fortified dairy and plant-based milks",
+                  "Egg yolks",
+                  "Sunlight-exposed mushrooms",
+                  "Fatty fish (salmon, tuna, mackerel)",
+                ],
+                dietaryTips:
+                  "Consult your doctor for therapeutic Vitamin D3 supplementation (e.g. weekly 60,000 IU or daily dosing as medically indicated).",
+              });
+            }
+
+            if (testName.toLowerCase().includes("vitamin b12") && (status === "Low" || status === "Critical")) {
+              nutritionalInsights.push({
+                nutrient: "Vitamin B12 (Cobalamin)",
+                status: status === "Critical" ? "Deficient" : "Borderline",
+                deficiencyName: "Vitamin B12 Deficiency",
+                possibleCauses: ["Strict vegetarian/vegan diet without supplementation", "Gastric absorption factors"],
+                commonSymptoms: ["Numbness or tingling in extremities", "Chronic fatigue", "Cognitive fog"],
+                recommendedFoods: ["Dairy products", "Fortified cereals", "Eggs"],
+                dietaryTips: "Discuss sublingual or oral B12 supplementation with your physician.",
+              });
+            }
+
+            if (testName.toLowerCase().includes("hemoglobin") && (status === "Low" || status === "Critical")) {
+              nutritionalInsights.push({
+                nutrient: "Iron / Hemoglobin",
+                status: status === "Critical" ? "Deficient" : "Borderline",
+                deficiencyName: "Low Hemoglobin (Anemia Risk)",
+                possibleCauses: ["Low dietary iron intake", "Active blood loss", "Impaired intestinal iron absorption"],
+                commonSymptoms: ["Pale skin", "Shortness of breath with exertion", "Dizziness or fatigue"],
+                recommendedFoods: ["Spinach", "Lentils and beans", "Pomegranate", "Beetroot", "Citrus fruits"],
+                dietaryTips: "Consult your doctor for complete iron panel testing before taking iron supplements.",
+              });
+            }
+          }
+        }
       }
     }
+  }
 
-    // 1. Process Markdown / Pipe Table Rows (| Test | Result | Ref Range | Unit |)
-    for (const line of lines) {
-      if (line.startsWith("|") && line.endsWith("|")) {
-        const cols = line
-          .split("|")
-          .map((c) => c.trim().replace(/^\*+|\*+$/g, ""))
-          .filter((c) => c.length > 0);
-
-        if (cols.length >= 2 && !cols[0].toLowerCase().includes("test") && !cols[0].includes("---")) {
-          const rawName = cols[0];
-          const rawVal = cols[1];
-          const rawRange = cols.length >= 3 ? cols[2] : "";
-          const rawUnit = cols.length >= 4 ? cols[3] : "";
-
-          const numVal = parseFloat(rawVal);
-          if (!isNaN(numVal)) {
-            const lowerName = rawName.toLowerCase();
-            const matchedKey = Object.keys(CLINICAL_DICT).find((k) => lowerName.includes(k));
-            const dictEntry = matchedKey ? CLINICAL_DICT[matchedKey] : null;
-
-            const testName = dictEntry ? dictEntry.name : rawName;
-            const category = dictEntry ? dictEntry.category : "General Diagnostic Panel";
-            const unit = rawUnit || (dictEntry ? dictEntry.unit : "");
-            const explanation = dictEntry ? dictEntry.explanation : `Evaluates ${rawName} concentration.`;
-
-            const { normalRange, minRef, maxRef } = parseRange(rawRange);
+  for (const [key, entry] of Object.entries(CLINICAL_DICT)) {
+    if (!detectedBiomarkers.some((b) => b.name === entry.name)) {
+      const regex = new RegExp(`(?:^|[\\s*-])(${key})[\\s*:]+([0-9]+\\.?[0-9]*)\\s*([a-zA-Z%µ/³⁶²\\-]+)?`, "i");
+      for (const line of lines) {
+        if (!line.startsWith("|")) {
+          const cleanLine = line.replace(/\*+/g, "").trim();
+          const match = cleanLine.match(regex);
+          if (match && match[2]) {
+            const numVal = parseFloat(match[2]);
+            const unit = match[3] || entry.unit;
+            const remainder = cleanLine.slice((match.index || 0) + match[0].length);
+            const { normalRange, minRef, maxRef } = parseRange(remainder);
             const { status, clinicalSignificance } = evaluateStatus(numVal, minRef, maxRef, unit, normalRange);
 
-            if (!detectedBiomarkers.some((b) => b.name === testName)) {
-              detectedBiomarkers.push({
-                name: testName,
-                category,
-                value: numVal,
-                unit,
-                normalRange,
-                status,
-                explanation,
-                clinicalSignificance,
-              });
-
-              if (testName.toLowerCase().includes("vitamin d") && (status === "Low" || status === "Critical")) {
-                nutritionalInsights.push({
-                  nutrient: "Vitamin D3 (Cholecalciferol)",
-                  status: status === "Critical" ? "Deficient" : "Borderline",
-                  deficiencyName: "Vitamin D Deficiency (Markedly Low)",
-                  possibleCauses: [
-                    "Insufficient direct sunlight exposure",
-                    "Limited dietary intake of fortified foods",
-                    "Reduced skin synthesis or gastrointestinal absorption",
-                  ],
-                  commonSymptoms: [
-                    "Fatigue and reduced stamina",
-                    "Bone, joint, or lower back discomfort",
-                    "Muscle weakness",
-                    "Frequent respiratory infections",
-                  ],
-                  recommendedFoods: [
-                    "Fortified dairy and plant-based milks",
-                    "Egg yolks",
-                    "Sunlight-exposed mushrooms",
-                    "Fatty fish (salmon, tuna, mackerel)",
-                  ],
-                  dietaryTips:
-                    "Consult your doctor for therapeutic Vitamin D3 supplementation (e.g. weekly 60,000 IU or daily dosing as medically indicated).",
-                });
-              }
-
-              if (testName.toLowerCase().includes("vitamin b12") && (status === "Low" || status === "Critical")) {
-                nutritionalInsights.push({
-                  nutrient: "Vitamin B12 (Cobalamin)",
-                  status: status === "Critical" ? "Deficient" : "Borderline",
-                  deficiencyName: "Vitamin B12 Deficiency",
-                  possibleCauses: ["Strict vegetarian/vegan diet without supplementation", "Gastric absorption factors"],
-                  commonSymptoms: ["Numbness or tingling in extremities", "Chronic fatigue", "Cognitive fog"],
-                  recommendedFoods: ["Dairy products", "Fortified cereals", "Eggs"],
-                  dietaryTips: "Discuss sublingual or oral B12 supplementation with your physician.",
-                });
-              }
-
-              if (testName.toLowerCase().includes("hemoglobin") && (status === "Low" || status === "Critical")) {
-                nutritionalInsights.push({
-                  nutrient: "Iron / Hemoglobin",
-                  status: status === "Critical" ? "Deficient" : "Borderline",
-                  deficiencyName: "Low Hemoglobin (Anemia Risk)",
-                  possibleCauses: ["Low dietary iron intake", "Active blood loss", "Impaired intestinal iron absorption"],
-                  commonSymptoms: ["Pale skin", "Shortness of breath with exertion", "Dizziness or fatigue"],
-                  recommendedFoods: ["Spinach", "Lentils and beans", "Pomegranate", "Beetroot", "Citrus fruits"],
-                  dietaryTips: "Consult your doctor for complete iron panel testing before taking iron supplements.",
-                });
-              }
-            }
+            detectedBiomarkers.push({
+              name: entry.name,
+              category: entry.category,
+              value: numVal,
+              unit,
+              normalRange,
+              status,
+              explanation: entry.explanation,
+              clinicalSignificance,
+            });
+            break;
           }
         }
       }
     }
+  }
 
-    // 2. Process Key-Value lines (e.g., "Hemoglobin: 12.8 g/dL (Ref: 12.0 - 15.5)")
-    for (const [key, entry] of Object.entries(CLINICAL_DICT)) {
-      if (!detectedBiomarkers.some((b) => b.name === entry.name)) {
-        const regex = new RegExp(`(?:^|[\\s*-])(${key})[\\s*:]+([0-9]+\\.?[0-9]*)\\s*([a-zA-Z%µ/³⁶²\\-]+)?`, "i");
-        for (const line of lines) {
-          if (!line.startsWith("|")) {
-            const cleanLine = line.replace(/\*+/g, "").trim();
-            const match = cleanLine.match(regex);
-            if (match && match[2]) {
-              const numVal = parseFloat(match[2]);
-              const unit = match[3] || entry.unit;
-              const remainder = cleanLine.slice((match.index || 0) + match[0].length);
-              const { normalRange, minRef, maxRef } = parseRange(remainder);
-              const { status, clinicalSignificance } = evaluateStatus(numVal, minRef, maxRef, unit, normalRange);
+  const normalCount = detectedBiomarkers.filter((b) => b.status === "Normal").length;
+  const abnormalCount = detectedBiomarkers.filter(
+    (b) => b.status === "Low" || b.status === "High" || b.status === "Critical"
+  ).length;
+  const criticalCount = detectedBiomarkers.filter((b) => b.status === "Critical").length;
 
-              detectedBiomarkers.push({
-                name: entry.name,
-                category: entry.category,
-                value: numVal,
-                unit,
-                normalRange,
-                status,
-                explanation: entry.explanation,
-                clinicalSignificance,
-              });
-              break;
-            }
-          }
-        }
-      }
-    }
+  let riskAssessment: ReportAnalysisResult["riskAssessment"] = "Low Risk";
+  if (criticalCount > 0 || abnormalCount >= 3) {
+    riskAssessment = "High Risk Attention Needed";
+  } else if (abnormalCount > 0) {
+    riskAssessment = "Moderate Risk";
+  }
 
-    const normalCount = detectedBiomarkers.filter((b) => b.status === "Normal").length;
-    const abnormalCount = detectedBiomarkers.filter(
-      (b) => b.status === "Low" || b.status === "High" || b.status === "Critical"
-    ).length;
-    const criticalCount = detectedBiomarkers.filter((b) => b.status === "Critical").length;
+  let recommendedSpecialist = "General Physician";
+  if (nutritionalInsights.some((n) => n.nutrient.includes("Vitamin D"))) {
+    recommendedSpecialist = "Endocrinologist / General Physician";
+  } else if (detectedBiomarkers.some((b) => b.category === "Lipid Profile" && (b.status === "High" || b.status === "Critical"))) {
+    recommendedSpecialist = "Cardiologist / General Physician";
+  } else if (detectedBiomarkers.some((b) => b.category === "Kidney Function" && (b.status === "High" || b.status === "Critical"))) {
+    recommendedSpecialist = "Nephrologist / General Physician";
+  }
 
-    let riskAssessment: ReportAnalysisResult["riskAssessment"] = "Low Risk";
-    if (criticalCount > 0 || abnormalCount >= 3) {
-      riskAssessment = "High Risk Attention Needed";
-    } else if (abnormalCount > 0) {
-      riskAssessment = "Moderate Risk";
-    }
-
-    let recommendedSpecialist = "General Physician";
-    if (nutritionalInsights.some((n) => n.nutrient.includes("Vitamin D"))) {
-      recommendedSpecialist = "Endocrinologist / General Physician";
-    } else if (detectedBiomarkers.some((b) => b.category === "Lipid Profile" && (b.status === "High" || b.status === "Critical"))) {
-      recommendedSpecialist = "Cardiologist / General Physician";
-    } else if (detectedBiomarkers.some((b) => b.category === "Kidney Function" && (b.status === "High" || b.status === "Critical"))) {
-      recommendedSpecialist = "Nephrologist / General Physician";
-    }
-
-    const suggestedQuestionsForDoctor: string[] = [];
-    if (criticalCount > 0) {
-      const critNames = detectedBiomarkers
-        .filter((b) => b.status === "Critical")
-        .map((b) => b.name)
-        .join(", ");
-      suggestedQuestionsForDoctor.push(
-        `My ${critNames} measured in the critical range. What immediate therapeutic steps or prescription regimen do you advise?`
-      );
-    }
-    if (abnormalCount > 0) {
-      suggestedQuestionsForDoctor.push(
-        "Are these out-of-range findings temporary, or do they warrant repeat confirmatory testing in 4 to 8 weeks?"
-      );
-      suggestedQuestionsForDoctor.push(
-        "Could my symptoms, current lifestyle, or dietary patterns be contributing to these laboratory values?"
-      );
-    }
+  const suggestedQuestionsForDoctor: string[] = [];
+  if (criticalCount > 0) {
+    const critNames = detectedBiomarkers
+      .filter((b) => b.status === "Critical")
+      .map((b) => b.name)
+      .join(", ");
     suggestedQuestionsForDoctor.push(
-      "Can you review these values alongside my complete medical history and ongoing medications?"
+      `My ${critNames} measured in the critical range. What immediate therapeutic steps or prescription regimen do you advise?`
     );
+  }
+  if (abnormalCount > 0) {
+    suggestedQuestionsForDoctor.push(
+      "Are these out-of-range findings temporary, or do they warrant repeat confirmatory testing in 4 to 8 weeks?"
+    );
+    suggestedQuestionsForDoctor.push(
+      "Could my symptoms, current lifestyle, or dietary patterns be contributing to these laboratory values?"
+    );
+  }
+  suggestedQuestionsForDoctor.push(
+    "Can you review these values alongside my complete medical history and ongoing medications?"
+  );
 
-    const actionableFollowUps = [
+  return {
+    id: `text-${Date.now()}`,
+    fileName,
+    fileSize: `${Buffer.byteLength(reportText, "utf8")} B`,
+    uploadDate: new Date().toISOString().split("T")[0],
+    patientName,
+    reportType: "Diagnostic Laboratory Panel",
+    overallHealthSummary:
+      detectedBiomarkers.length > 0
+        ? `Identified ${detectedBiomarkers.length} biomarker(s) across clinical departments (${normalCount} within normal range, ${abnormalCount} out-of-range). ${
+            criticalCount > 0
+              ? "Significant clinical variation detected that warrants medical attention."
+              : "All parameters are stable and within standard reference intervals."
+          }`
+        : "No standard numeric biomarker patterns matched the submitted text. For radiology/imaging, handwritten notes, or custom lab formats, configure GEMINI_API_KEY to enable full Gemini AI analysis.",
+    riskAssessment,
+    normalCount,
+    abnormalCount,
+    biomarkers: detectedBiomarkers,
+    nutritionalInsights,
+    recommendedSpecialist,
+    suggestedQuestionsForDoctor,
+    actionableFollowUps: [
       "Schedule a consultation with your doctor or attending physician to review these findings.",
       "Bring your official laboratory printout or PDF to your consultation.",
       "Do not begin high-dose vitamin therapy or alter medications without professional clinical advice.",
-    ];
+    ],
+    medicalDisclaimer: MANDATORY_DISCLAIMER,
+    aiAvailable: true,
+    aiStatusMessage: "Clinical structured analysis generated from submitted laboratory report.",
+    extracted_text_preview: reportText.slice(0, 600),
+  };
+}
 
-    const result: ReportAnalysisResult = {
-      id: `text-${Date.now()}`,
-      fileName,
-      fileSize: `${Buffer.byteLength(reportText, "utf8")} B`,
-      uploadDate: new Date().toISOString().split("T")[0],
-      patientName,
-      reportType: "Diagnostic Laboratory Panel",
-      overallHealthSummary:
-        detectedBiomarkers.length > 0
-          ? `Identified ${detectedBiomarkers.length} biomarker(s) across clinical departments (${normalCount} within normal range, ${abnormalCount} out-of-range). ${
-              criticalCount > 0
-                ? "Significant clinical variation detected that warrants medical attention."
-                : "All parameters are stable and within standard reference intervals."
-            }`
-          : "No standard numeric biomarker patterns matched the submitted text. Please review with your physician or upload the original PDF/image report.",
-      riskAssessment,
-      normalCount,
-      abnormalCount,
-      biomarkers: detectedBiomarkers,
-      nutritionalInsights,
-      recommendedSpecialist,
-      suggestedQuestionsForDoctor,
-      actionableFollowUps,
-      medicalDisclaimer: MANDATORY_DISCLAIMER,
-      aiAvailable: true,
-      aiStatusMessage: "Clinical structured analysis generated from submitted laboratory report.",
-      extracted_text_preview: reportText.slice(0, 600),
-    };
+export async function POST(request: Request) {
+  try {
+    const contentType = request.headers.get("content-type") || "";
+    let reportText = "";
+    let fileName = "Pasted_Lab_Report.txt";
+    let userConsent = false;
+    let attachment: { base64: string; mimeType: string } | undefined;
 
-    return NextResponse.json({ success: true, report: result });
+    if (contentType.includes("multipart/form-data")) {
+      const formData = await request.formData();
+      userConsent = formData.get("user_consent") === "true" || formData.get("userConsent") === "true";
+      const file = formData.get("report") as File | null;
+      const rawTextField = formData.get("reportText") as string | null;
+      if (rawTextField) reportText = rawTextField;
+
+      if (file) {
+        fileName = file.name || "Uploaded_Medical_Report";
+        const mime = (file.type || "").toLowerCase();
+        const lowerName = fileName.toLowerCase();
+        if (lowerName.endsWith(".txt") || lowerName.endsWith(".md") || mime.startsWith("text/")) {
+          reportText = await file.text();
+        } else {
+          const arrayBuffer = await file.arrayBuffer();
+          const base64 = Buffer.from(arrayBuffer).toString("base64");
+          const resolvedMime =
+            mime ||
+            (lowerName.endsWith(".pdf")
+              ? "application/pdf"
+              : lowerName.endsWith(".png")
+              ? "image/png"
+              : lowerName.endsWith(".webp")
+              ? "image/webp"
+              : "image/jpeg");
+          attachment = { base64, mimeType: resolvedMime };
+        }
+      }
+    } else {
+      const body = await request.json();
+      reportText = body.reportText || "";
+      fileName = body.fileName || "Pasted_Lab_Report.txt";
+      userConsent = Boolean(body.userConsent);
+    }
+
+    if (!userConsent) {
+      return NextResponse.json(
+        { success: false, message: "Patient consent is required before analyzing a medical report." },
+        { status: 400 }
+      );
+    }
+
+    if (!attachment && (!reportText || typeof reportText !== "string" || reportText.trim().length < 5)) {
+      return NextResponse.json(
+        { success: false, message: "Unable to read this report. Please provide legible laboratory text or upload a clear image/PDF." },
+        { status: 400 }
+      );
+    }
+
+    // 1. Prefer Google Gemini API (supports ANY medical report — text, PDF, or image via Vision)
+    try {
+      const geminiResult = await analyzeWithGeminiAI(reportText, fileName, attachment);
+      if (geminiResult) {
+        return NextResponse.json({ success: true, report: geminiResult });
+      }
+    } catch (geminiErr: any) {
+      console.warn("Gemini AI failed in /api/analyze-report:", geminiErr?.message);
+    }
+
+    // 2. Fallback to Groq Cloud if GROQ_API_KEY is configured and text is available
+    if (reportText.trim().length >= 5) {
+      try {
+        const groqResult = await analyzeWithGroqAI(reportText, fileName);
+        if (groqResult) {
+          return NextResponse.json({ success: true, report: groqResult });
+        }
+      } catch (groqErr: any) {
+        console.warn("Groq AI failed in /api/analyze-report:", groqErr?.message);
+      }
+
+      // 3. Offline deterministic fallback parser
+      const fallbackResult = analyzeWithDeterministicParser(reportText, fileName);
+      return NextResponse.json({ success: true, report: fallbackResult });
+    }
+
+    return NextResponse.json(
+      {
+        success: false,
+        message: "Direct image/PDF analysis requires a valid Google GEMINI_API_KEY configured on the server, or sign in to upload via OCR.",
+      },
+      { status: 422 }
+    );
   } catch (err: any) {
     return NextResponse.json(
-      { success: false, message: err?.message || "Failed to process report text." },
+      { success: false, message: err?.message || "Failed to process report." },
       { status: 400 }
     );
   }
