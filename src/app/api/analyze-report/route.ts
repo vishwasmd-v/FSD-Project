@@ -41,7 +41,7 @@ function getGoogleGeminiKey(overrideKey?: string | null): string | null {
   if (cleanOverride && !cleanOverride.startsWith("gsk_") && cleanOverride.length > 10) {
     return cleanOverride;
   }
-  const key = process.env.GEMINI_API_KEY;
+  const key = process.env.GEMINI_API_KEY || process.env.Gemini_API_KEY || process.env.gemini_api_key;
   if (
     key &&
     !key.startsWith("gsk_") &&
@@ -59,11 +59,11 @@ function getGroqKey(overrideKey?: string | null): string | null {
   if (cleanOverride && cleanOverride.startsWith("gsk_") && cleanOverride.length > 10) {
     return cleanOverride;
   }
-  const groqKey = process.env.GROQ_API_KEY;
+  const groqKey = process.env.GROQ_API_KEY || process.env.Groq_API_KEY || process.env.groq_api_key;
   if (groqKey && groqKey.startsWith("gsk_") && groqKey.trim().length > 10) {
     return groqKey.trim();
   }
-  const gemKey = process.env.GEMINI_API_KEY;
+  const gemKey = process.env.GEMINI_API_KEY || process.env.Gemini_API_KEY || process.env.gemini_api_key;
   if (gemKey && gemKey.startsWith("gsk_") && gemKey.trim().length > 10) {
     return gemKey.trim();
   }
