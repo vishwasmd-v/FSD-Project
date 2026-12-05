@@ -36,7 +36,11 @@ const CLINICAL_DICT: Record<string, { name: string; category: string; unit: stri
   "ferritin": { name: "Serum Ferritin", category: "Iron Profile", unit: "ng/mL", explanation: "Protein that stores iron inside body cells, reflecting total iron reserves." },
 };
 
-function getGoogleGeminiKey(): string | null {
+function getGoogleGeminiKey(overrideKey?: string | null): string | null {
+  const cleanOverride = typeof overrideKey === "string" ? overrideKey.trim() : "";
+  if (cleanOverride && !cleanOverride.startsWith("gsk_") && cleanOverride.length > 10) {
+    return cleanOverride;
+  }
   const key = process.env.GEMINI_API_KEY;
   if (
     key &&
@@ -50,7 +54,11 @@ function getGoogleGeminiKey(): string | null {
   return null;
 }
 
-function getGroqKey(): string | null {
+function getGroqKey(overrideKey?: string | null): string | null {
+  const cleanOverride = typeof overrideKey === "string" ? overrideKey.trim() : "";
+  if (cleanOverride && cleanOverride.startsWith("gsk_") && cleanOverride.length > 10) {
+    return cleanOverride;
+  }
   const groqKey = process.env.GROQ_API_KEY;
   if (groqKey && groqKey.startsWith("gsk_") && groqKey.trim().length > 10) {
     return groqKey.trim();
@@ -121,9 +129,10 @@ function safeParseJson(rawText: string) {
 async function analyzeWithGeminiAI(
   reportText: string,
   fileName: string,
-  attachment?: { base64: string; mimeType: string }
+  attachment?: { base64: string; mimeType: string },
+  customApiKey?: string | null
 ): Promise<ReportAnalysisResult | null> {
-  const googleKey = getGoogleGeminiKey();
+  const googleKey = getGoogleGeminiKey(customApiKey);
   if (!googleKey) return null;
 
   const ai = new GoogleGenAI({ apiKey: googleKey });
@@ -197,8 +206,12 @@ async function analyzeWithGeminiAI(
   };
 }
 
-async function analyzeWithGroqAI(reportText: string, fileName: string): Promise<ReportAnalysisResult | null> {
-  const groqKey = getGroqKey();
+async function analyzeWithGroqAI(
+  reportText: string,
+  fileName: string,
+  customApiKey?: string | null
+): Promise<ReportAnalysisResult | null> {
+  const groqKey = getGroqKey(customApiKey);
   if (!groqKey || !reportText.trim()) return null;
 
   const model = process.env.GROQ_MODEL || "openai/gpt-oss-120b";
@@ -548,10 +561,13 @@ export async function POST(request: Request) {
     let fileName = "Pasted_Lab_Report.txt";
     let userConsent = false;
     let attachment: { base64: string; mimeType: string } | undefined;
+    let customApiKey: string | null = request.headers.get("x-ai-api-key");
 
     if (contentType.includes("multipart/form-data")) {
       const formData = await request.formData();
       userConsent = formData.get("user_consent") === "true" || formData.get("userConsent") === "true";
+      const keyField = formData.get("ai_api_key") as string | null;
+      if (keyField && !customApiKey) customApiKey = keyField;
       const file = formData.get("report") as File | null;
       const rawTextField = formData.get("reportText") as string | null;
       if (rawTextField) reportText = rawTextField;
@@ -582,6 +598,9 @@ export async function POST(request: Request) {
       reportText = body.reportText || "";
       fileName = body.fileName || "Pasted_Lab_Report.txt";
       userConsent = Boolean(body.userConsent);
+      if (!customApiKey) {
+        customApiKey = body.apiKey || body.ai_api_key || null;
+      }
     }
 
     if (!userConsent) {
@@ -600,7 +619,7 @@ export async function POST(request: Request) {
 
     // 1. Prefer Google Gemini API (supports ANY medical report — text, PDF, or image via Vision)
     try {
-      const geminiResult = await analyzeWithGeminiAI(reportText, fileName, attachment);
+      const geminiResult = await analyzeWithGeminiAI(reportText, fileName, attachment, customApiKey);
       if (geminiResult) {
         return NextResponse.json({ success: true, report: geminiResult });
       }
@@ -611,7 +630,7 @@ export async function POST(request: Request) {
     // 2. Fallback to Groq Cloud if GROQ_API_KEY is configured and text is available
     if (reportText.trim().length >= 5) {
       try {
-        const groqResult = await analyzeWithGroqAI(reportText, fileName);
+        const groqResult = await analyzeWithGroqAI(reportText, fileName, customApiKey);
         if (groqResult) {
           return NextResponse.json({ success: true, report: groqResult });
         }
@@ -627,7 +646,7 @@ export async function POST(request: Request) {
     return NextResponse.json(
       {
         success: false,
-        message: "Direct image/PDF analysis requires a valid Google GEMINI_API_KEY configured on the server, or sign in to upload via OCR.",
+        message: "Direct image or PDF analysis requires a Google Gemini API key (starts with AIza...). Connect your Gemini API key above or paste the report text directly.",
       },
       { status: 422 }
     );

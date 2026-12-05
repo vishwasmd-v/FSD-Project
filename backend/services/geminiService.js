@@ -54,7 +54,11 @@ class GeminiService {
     }
   }
 
-  getGoogleGeminiKey() {
+  getGoogleGeminiKey(overrideKey = null) {
+    const cleanOverride = typeof overrideKey === 'string' ? overrideKey.trim() : '';
+    if (cleanOverride && !cleanOverride.startsWith('gsk_') && cleanOverride.length > 10) {
+      return cleanOverride;
+    }
     const key = process.env.GEMINI_API_KEY;
     if (key && !key.startsWith('gsk_') && key !== 'your_gemini_api_key_here' && key !== 'your_google_gemini_api_key_here' && key.trim().length > 10) {
       return key.trim();
@@ -62,7 +66,11 @@ class GeminiService {
     return null;
   }
 
-  getGroqKey() {
+  getGroqKey(overrideKey = null) {
+    const cleanOverride = typeof overrideKey === 'string' ? overrideKey.trim() : '';
+    if (cleanOverride && cleanOverride.startsWith('gsk_') && cleanOverride.length > 10) {
+      return cleanOverride;
+    }
     const groqEnv = process.env.GROQ_API_KEY;
     if (groqEnv && groqEnv.startsWith('gsk_') && groqEnv.trim().length > 10) {
       return groqEnv.trim();
@@ -74,16 +82,16 @@ class GeminiService {
     return null;
   }
 
-  hasGoogleGeminiKey() {
-    return Boolean(this.getGoogleGeminiKey());
+  hasGoogleGeminiKey(overrideKey = null) {
+    return Boolean(this.getGoogleGeminiKey(overrideKey));
   }
 
-  canUseMultimodal() {
-    return this.hasGoogleGeminiKey();
+  canUseMultimodal(overrideKey = null) {
+    return this.hasGoogleGeminiKey(overrideKey);
   }
 
-  isConfigured() {
-    return Boolean(this.getGoogleGeminiKey() || this.getGroqKey());
+  isConfigured(overrideKey = null) {
+    return Boolean(this.getGoogleGeminiKey(overrideKey) || this.getGroqKey(overrideKey));
   }
 
   buildUniversalMedicalPrompt(reportText, context = {}, hasAttachment = false) {
@@ -163,26 +171,20 @@ Output ONLY valid JSON conforming strictly to this structure:
     }
 
     // 1. Prefer Google Gemini (supports BOTH text AND direct multimodal Vision on images/PDFs)
-    const googleKey = this.getGoogleGeminiKey();
+    const googleKey = this.getGoogleGeminiKey(context.apiKey);
     if (googleKey) {
-      if (!this.aiClient) {
-        try {
-          this.aiClient = new GoogleGenAI({ apiKey: googleKey });
-        } catch (err) {
-          console.warn('Failed to initialize Google GenAI client:', err.message);
-        }
-      }
-      if (this.aiClient) {
-        try {
-          return await this.analyzeWithGemini(reportText, context);
-        } catch (error) {
-          console.warn(`Gemini API call failed: ${error.message}. Trying fallback engine.`);
-        }
+      try {
+        const client = context.apiKey
+          ? new GoogleGenAI({ apiKey: googleKey })
+          : (this.aiClient || (this.aiClient = new GoogleGenAI({ apiKey: googleKey })));
+        return await this.analyzeWithGemini(reportText, context, client);
+      } catch (error) {
+        console.warn(`Gemini API call failed: ${error.message}. Trying fallback engine.`);
       }
     }
 
     // 2. Groq Cloud AI fallback when GROQ_API_KEY (gsk_...) is available and text exists
-    const groqKey = this.getGroqKey();
+    const groqKey = this.getGroqKey(context.apiKey);
     if (groqKey && hasText) {
       try {
         return await this.analyzeWithGroq(reportText, context, groqKey);
@@ -248,7 +250,11 @@ Output ONLY valid JSON conforming strictly to this structure:
   /**
    * Calls Google Gemini (multimodal image/PDF OR text) with structured JSON output
    */
-  async analyzeWithGemini(reportText, context = {}) {
+  async analyzeWithGemini(reportText, context = {}, clientOverride = null) {
+    const activeClient = clientOverride || this.aiClient;
+    if (!activeClient) {
+      throw new Error('Google GenAI client is not initialized');
+    }
     const mimeType = (context.mimeType || '').toLowerCase();
     const isMultimodalMime = MULTIMODAL_MIME_TYPES.includes(mimeType);
     let base64Data = context.base64Data || null;
@@ -283,7 +289,7 @@ Output ONLY valid JSON conforming strictly to this structure:
 
     for (const modelCandidate of candidateModels) {
       try {
-        response = await this.aiClient.models.generateContent({
+        response = await activeClient.models.generateContent({
           model: modelCandidate,
           contents,
           config: {

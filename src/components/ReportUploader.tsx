@@ -1,8 +1,9 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { FamilyMember } from "@/types";
-import { UploadCloud, Sparkles, AlertCircle, RefreshCw, ShieldCheck, User } from "lucide-react";
+import { UploadCloud, Sparkles, AlertCircle, RefreshCw, ShieldCheck, User, KeyRound, CheckCircle2, Trash2 } from "lucide-react";
+import { getStoredAiKey, setStoredAiKey, clearStoredAiKey } from "@/lib/api";
 
 interface ReportUploaderProps {
   onAnalyze: (payload: {
@@ -88,6 +89,42 @@ export default function ReportUploader({
   const [selectedMemberId, setSelectedMemberId] = useState<string>("");
   const [consentChecked, setConsentChecked] = useState<boolean>(false);
   const [validationError, setValidationError] = useState<string | null>(null);
+  const [showApiKeyBox, setShowApiKeyBox] = useState<boolean>(false);
+  const [apiKeyInput, setApiKeyInput] = useState<string>("");
+  const [connectedProvider, setConnectedProvider] = useState<"gemini" | "groq" | null>(null);
+
+  useEffect(() => {
+    const existing = getStoredAiKey();
+    if (existing) {
+      setApiKeyInput(existing);
+      setConnectedProvider(existing.startsWith("gsk_") ? "groq" : "gemini");
+    }
+  }, []);
+
+  const handleSaveApiKey = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = apiKeyInput.trim();
+    if (!cleaned) {
+      clearStoredAiKey();
+      setConnectedProvider(null);
+      setShowApiKeyBox(false);
+      return;
+    }
+    if (cleaned.length < 12) {
+      setValidationError("Please enter a valid Gemini (AIza...) or Groq (gsk_...) API key.");
+      return;
+    }
+    setStoredAiKey(cleaned);
+    setConnectedProvider(cleaned.startsWith("gsk_") ? "groq" : "gemini");
+    setValidationError(null);
+    setShowApiKeyBox(false);
+  };
+
+  const handleClearApiKey = () => {
+    clearStoredAiKey();
+    setApiKeyInput("");
+    setConnectedProvider(null);
+  };
 
   const handleDrag = (e: React.DragEvent) => {
     e.preventDefault();
@@ -203,6 +240,30 @@ export default function ReportUploader({
         <div className="flex items-center gap-2 flex-wrap">
           <button
             type="button"
+            onClick={() => setShowApiKeyBox(!showApiKeyBox)}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+              connectedProvider
+                ? "bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-200"
+                : "bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-200"
+            }`}
+            title="Connect your Google Gemini (AIza...) or Groq (gsk_...) API key"
+          >
+            {connectedProvider ? (
+              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+            ) : (
+              <KeyRound className="w-3.5 h-3.5 text-slate-600" />
+            )}
+            <span>
+              {connectedProvider === "gemini"
+                ? "Gemini Key Connected"
+                : connectedProvider === "groq"
+                ? "Groq Key Connected"
+                : "Connect AI Key"}
+            </span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => {
               setRawText(DEMO_LAB_REPORT);
               setShowRawTextInput(true);
@@ -228,6 +289,55 @@ export default function ReportUploader({
           </button>
         </div>
       </div>
+
+      {/* Collapsible API Key Connector */}
+      {showApiKeyBox && (
+        <form
+          onSubmit={handleSaveApiKey}
+          className="p-4 rounded-2xl bg-slate-900 text-white space-y-3 animate-in fade-in duration-150"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <h4 className="text-xs font-bold text-teal-300 flex items-center space-x-1.5">
+                <KeyRound className="w-3.5 h-3.5" />
+                <span>Connect Google Gemini or Groq API Key</span>
+              </h4>
+              <p className="text-[11px] text-slate-300 mt-0.5">
+                Paste a Google Gemini key (<code className="text-teal-300">AIza...</code> for direct image/PDF &amp; text reading) or Groq key (<code className="text-teal-300">gsk_...</code> for text reports). Saved locally in your browser.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input
+              type="password"
+              value={apiKeyInput}
+              onChange={(e) => setApiKeyInput(e.target.value)}
+              placeholder="Paste AIza... (Gemini) or gsk_... (Groq) API key"
+              className="flex-1 px-3.5 py-2 rounded-xl bg-slate-800 border border-slate-700 text-xs text-white placeholder:text-slate-400 focus:ring-2 focus:ring-teal-500 focus:outline-none"
+            />
+            <div className="flex gap-2">
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-xl bg-teal-500 hover:bg-teal-400 text-slate-950 font-bold text-xs transition-colors"
+              >
+                Save &amp; Connect
+              </button>
+              {connectedProvider && (
+                <button
+                  type="button"
+                  onClick={handleClearApiKey}
+                  className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-rose-900/60 text-rose-300 text-xs font-bold border border-slate-700 flex items-center space-x-1"
+                  title="Remove saved API key"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Clear</span>
+                </button>
+              )}
+            </div>
+          </div>
+        </form>
+      )}
 
       {/* Family Member Selector & Privacy Consent */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 rounded-2xl bg-slate-50 border border-slate-200/80">

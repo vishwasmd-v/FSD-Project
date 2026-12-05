@@ -7,7 +7,6 @@ import {
   X,
   Calculator,
   Info,
-  CheckCircle2,
   AlertCircle,
   PhoneCall,
 } from "lucide-react";
@@ -15,13 +14,11 @@ import {
 interface CostEstimatorModalProps {
   hospital: Hospital | null;
   onClose: () => void;
-  onBookAppointment: (hospital: Hospital, procedure?: string) => void;
 }
 
 export default function CostEstimatorModal({
   hospital,
   onClose,
-  onBookAppointment,
 }: CostEstimatorModalProps) {
   if (!hospital) return null;
 
@@ -163,22 +160,25 @@ export default function CostEstimatorModal({
 
         {/* Modal Footer Actions */}
         <div className="p-6 bg-slate-50 border-t border-slate-200 rounded-b-3xl flex flex-col sm:flex-row items-center justify-between gap-3">
-          <button
-            onClick={onClose}
-            className="w-full sm:w-auto px-5 py-2.5 text-sm font-semibold text-slate-600 hover:text-slate-900 transition-colors"
-          >
-            Close
-          </button>
+          {hospital.phone ? (
+            <a
+              href={`tel:${hospital.phone}`}
+              className="w-full sm:w-auto inline-flex items-center justify-center space-x-2 px-5 py-2.5 rounded-xl border border-teal-200 bg-teal-50 text-teal-800 text-sm font-bold hover:bg-teal-100 transition-colors"
+            >
+              <PhoneCall className="w-4 h-4" />
+              <span>Call Hospital ({hospital.phone})</span>
+            </a>
+          ) : (
+            <span className="text-xs text-slate-500">
+              Pricing is verified directly from hospital schedules.
+            </span>
+          )}
 
           <button
-            onClick={() => {
-              onClose();
-              onBookAppointment(hospital, selectedProcedure || undefined);
-            }}
-            className="w-full sm:w-auto flex items-center justify-center space-x-2 px-6 py-3 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold shadow-md shadow-teal-600/20 transition-colors"
+            onClick={onClose}
+            className="w-full sm:w-auto px-6 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-sm font-bold text-white transition-colors"
           >
-            <CheckCircle2 className="w-4 h-4" />
-            <span>Proceed to Book Consultation</span>
+            Close
           </button>
         </div>
       </div>

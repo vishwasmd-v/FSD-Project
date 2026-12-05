@@ -213,10 +213,11 @@ async function uploadReport(req, res, next) {
     const reportId = insertResult.insertId;
 
     // 3. Perform OCR Text Extraction
+    const customApiKey = req.headers['x-ai-api-key'] || req.body?.ai_api_key || null;
     const ocrResult = await ocrService.extractText(req.file.path, req.file.mimetype);
     const extractedText = ocrResult.text || '';
     const hasUsableOcrText = ocrResult.success && extractedText.trim().length >= 8;
-    const canUseGeminiVision = geminiService.canUseMultimodal();
+    const canUseGeminiVision = geminiService.canUseMultimodal(customApiKey);
     const ocrStatus = hasUsableOcrText ? 'completed' : (canUseGeminiVision ? 'completed' : 'failed');
 
     await query(
@@ -242,7 +243,8 @@ async function uploadReport(req, res, next) {
       gender: member.gender,
       reportType: category,
       filePath: req.file.path,
-      mimeType: req.file.mimetype
+      mimeType: req.file.mimetype,
+      apiKey: customApiKey
     });
 
     // 5. Persist AI Analysis in MySQL
@@ -337,13 +339,15 @@ async function analyzeReport(req, res, next) {
       ? Math.floor((new Date() - new Date(report.date_of_birth)) / (365.25 * 24 * 60 * 60 * 1000))
       : null;
 
+    const customApiKey = req.headers['x-ai-api-key'] || req.body?.ai_api_key || null;
     const analysisOutput = await geminiService.analyzeReport(text || '', {
       patientName: report.member_name,
       patientAge,
       gender: report.gender,
       reportType: report.report_type,
       filePath: report.file_path,
-      mimeType: report.file_type
+      mimeType: report.file_type,
+      apiKey: customApiKey
     });
 
     await query(

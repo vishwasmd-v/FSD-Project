@@ -22,7 +22,7 @@ import {
   History,
 } from "lucide-react";
 import Link from "next/link";
-import { familyApi, getStoredToken, reportsApi } from "@/lib/api";
+import { familyApi, getStoredToken, getStoredAiKey, reportsApi } from "@/lib/api";
 
 export default function ReportAnalyzerPage() {
   const [currentReport, setCurrentReport] = useState<ReportAnalysisResult | null>(null);
@@ -79,6 +79,8 @@ export default function ReportAnalyzerPage() {
     setIsAnalyzing(true);
     setErrorMessage(null);
     try {
+      const storedAiKey = getStoredAiKey();
+
       if (payload.file) {
         const formData = new FormData();
         formData.append("report", payload.file);
@@ -87,6 +89,9 @@ export default function ReportAnalyzerPage() {
         }
         formData.append("report_type", "Medical Report");
         formData.append("user_consent", String(payload.userConsent));
+        if (storedAiKey) {
+          formData.append("ai_api_key", storedAiKey);
+        }
 
         if (getStoredToken()) {
           try {
@@ -103,8 +108,13 @@ export default function ReportAnalyzerPage() {
           }
         }
 
+        const directHeaders: Record<string, string> = {};
+        if (storedAiKey) {
+          directHeaders["x-ai-api-key"] = storedAiKey;
+        }
         const directRes = await fetch("/api/analyze-report", {
           method: "POST",
+          headers: directHeaders,
           body: formData,
         });
         const directData = await directRes.json();
@@ -117,15 +127,19 @@ export default function ReportAnalyzerPage() {
           directData.message ||
             (getStoredToken()
               ? "Failed to upload and analyze medical report."
-              : "Please sign in or ensure Gemini API key is configured for direct file analysis.")
+              : "Please sign in or connect a Gemini API key for direct file analysis.")
         );
       }
 
       if (payload.reportText) {
+        const textHeaders: Record<string, string> = { "Content-Type": "application/json" };
+        if (storedAiKey) {
+          textHeaders["x-ai-api-key"] = storedAiKey;
+        }
         const response = await fetch("/api/analyze-report", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
+          headers: textHeaders,
+          body: JSON.stringify({ ...payload, apiKey: storedAiKey || undefined }),
         });
         const data = await response.json();
         if (!response.ok || !data.success) {
@@ -414,7 +428,7 @@ export default function ReportAnalyzerPage() {
               </div>
             ) : (
               <div className="bg-white rounded-2xl border border-dashed border-slate-300 p-8 text-center text-xs text-slate-500">
-                No structured numeric biomarkers matched standard parameter patterns in this document. Check the OCR text preview above or consult your physician directly.
+                No structured line items were extracted. Review the Findings Summary above, or connect a Google Gemini API key (<code className="font-mono text-slate-700">AIza...</code>) for full multimodal reading of scans and non-standard documents.
               </div>
             )}
           </div>

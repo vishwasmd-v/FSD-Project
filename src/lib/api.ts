@@ -68,10 +68,34 @@ export function clearStoredAuth(): void {
 }
 
 /**
+ * Optional client-side AI API key helpers (Gemini AIza... or Groq gsk_...)
+ */
+export function getStoredAiKey(): string | null {
+  if (typeof window === 'undefined') return null;
+  return localStorage.getItem('mediwise_ai_api_key');
+}
+
+export function setStoredAiKey(key: string): void {
+  if (typeof window === 'undefined') return;
+  const cleaned = key.trim();
+  if (cleaned) {
+    localStorage.setItem('mediwise_ai_api_key', cleaned);
+  } else {
+    localStorage.removeItem('mediwise_ai_api_key');
+  }
+}
+
+export function clearStoredAiKey(): void {
+  if (typeof window === 'undefined') return;
+  localStorage.removeItem('mediwise_ai_api_key');
+}
+
+/**
  * Generalized HTTP fetch helper with automatic Auth headers & JSON parsing
  */
 async function fetchClient(endpoint: string, options: RequestInit = {}) {
   const token = getStoredToken();
+  const aiKey = getStoredAiKey();
   const headers: Record<string, string> = {
     ...(options.headers as Record<string, string> || {}),
   };
@@ -83,6 +107,10 @@ async function fetchClient(endpoint: string, options: RequestInit = {}) {
 
   if (token) {
     headers['Authorization'] = `Bearer ${token}`;
+  }
+
+  if (aiKey && !headers['x-ai-api-key']) {
+    headers['x-ai-api-key'] = aiKey;
   }
 
   const url = `${API_BASE}${endpoint.startsWith('/') ? endpoint : '/' + endpoint}`;
