@@ -344,6 +344,8 @@ Output ONLY valid JSON conforming strictly to this structure:
       'hematocrit': { name: 'Hematocrit (PCV)', category: 'Complete Blood Count', unit: '%', explanation: 'Proportion of total blood volume occupied by red blood cells.' },
       'mcv': { name: 'Mean Corpuscular Volume (MCV)', category: 'Complete Blood Count', unit: 'fL', explanation: 'Average physical size and volume of your red blood cells.' },
       'fasting blood glucose': { name: 'Fasting Blood Glucose', category: 'Metabolic & Glucose', unit: 'mg/dL', explanation: 'Measures blood sugar concentration after an overnight fasting period.' },
+      'fasting blood sugar': { name: 'Fasting Blood Sugar', category: 'Metabolic & Glucose', unit: 'mg/dL', explanation: 'Measures blood sugar concentration after an overnight fasting period.' },
+      'blood sugar': { name: 'Blood Sugar', category: 'Metabolic & Glucose', unit: 'mg/dL', explanation: 'Measures circulating blood glucose levels.' },
       'glucose': { name: 'Blood Glucose', category: 'Metabolic & Glucose', unit: 'mg/dL', explanation: 'Primary source of energy for the body\'s cells, transported via bloodstream.' },
       'hba1c': { name: 'HbA1c (Glycated Hemoglobin)', category: 'Metabolic & Glucose', unit: '%', explanation: 'Reflects average blood sugar control over the preceding 2 to 3 months.' },
       'total cholesterol': { name: 'Total Cholesterol', category: 'Lipid Profile', unit: 'mg/dL', explanation: 'Overall measurement of circulating cholesterol including LDL and HDL.' },
@@ -361,8 +363,12 @@ Output ONLY valid JSON conforming strictly to this structure:
       'estimated gfr': { name: 'Estimated GFR (eGFR)', category: 'Kidney Function', unit: 'mL/min/1.73m²', explanation: 'Estimated rate at which the kidneys filter waste products from blood.' },
       'egfr': { name: 'Estimated GFR (eGFR)', category: 'Kidney Function', unit: 'mL/min/1.73m²', explanation: 'Estimated rate at which the kidneys filter waste products from blood.' },
       'tsh': { name: 'TSH (Thyroid Stimulating Hormone)', category: 'Thyroid Profile', unit: 'mIU/L', explanation: 'Pituitary hormone that regulates the thyroid gland\'s hormone production.' },
-      'vitamin d': { name: '25-Hydroxy Vitamin D3', category: 'Vitamins & Minerals', unit: 'ng/mL', explanation: 'Measures circulating Vitamin D essential for calcium absorption, bone strength, and immunity.' },
+      '25-hydroxy vitamin d3': { name: '25-Hydroxy Vitamin D3', category: 'Vitamins & Minerals', unit: 'ng/mL', explanation: 'Measures circulating Vitamin D essential for calcium absorption, bone strength, and immunity.' },
+      '25-hydroxy vitamin d': { name: '25-Hydroxy Vitamin D3', category: 'Vitamins & Minerals', unit: 'ng/mL', explanation: 'Measures circulating Vitamin D essential for calcium absorption, bone strength, and immunity.' },
+      '25-oh vitamin d3': { name: '25-Hydroxy Vitamin D3', category: 'Vitamins & Minerals', unit: 'ng/mL', explanation: 'Measures circulating Vitamin D essential for calcium absorption, bone strength, and immunity.' },
       '25-oh vitamin d': { name: '25-Hydroxy Vitamin D3', category: 'Vitamins & Minerals', unit: 'ng/mL', explanation: 'Measures circulating Vitamin D essential for calcium absorption, bone strength, and immunity.' },
+      'vitamin d3': { name: '25-Hydroxy Vitamin D3', category: 'Vitamins & Minerals', unit: 'ng/mL', explanation: 'Measures circulating Vitamin D essential for calcium absorption, bone strength, and immunity.' },
+      'vitamin d': { name: '25-Hydroxy Vitamin D3', category: 'Vitamins & Minerals', unit: 'ng/mL', explanation: 'Measures circulating Vitamin D essential for calcium absorption, bone strength, and immunity.' },
       'vitamin b12': { name: 'Vitamin B12 (Cobalamin)', category: 'Vitamins & Minerals', unit: 'pg/mL', explanation: 'Water-soluble vitamin essential for red blood cell formation and neurological health.' },
       'ferritin': { name: 'Serum Ferritin', category: 'Iron Profile', unit: 'ng/mL', explanation: 'Protein that stores iron inside body cells, reflecting total iron reserves.' }
     };
@@ -419,6 +425,44 @@ Output ONLY valid JSON conforming strictly to this structure:
     const extractedBiomarkers = [];
     const nutritionalInsights = [];
 
+    function pushNutritionalInsight(testName, status) {
+      if (status !== 'Low' && status !== 'Critical') return;
+      const lower = testName.toLowerCase();
+      if (lower.includes('vitamin d') && !nutritionalInsights.some(n => n.nutrient === 'Vitamin D3')) {
+        nutritionalInsights.push({
+          nutrient: 'Vitamin D3',
+          status: status === 'Critical' ? 'Deficient' : 'Borderline',
+          deficiencyName: 'Low Vitamin D3 (Below Report Reference Range)',
+          possibleCauses: ['Limited sunlight exposure', 'Dietary insufficiency', 'Absorption factors'],
+          commonSymptoms: ['Fatigue', 'Bone or muscle discomfort', 'Reduced immunity'],
+          recommendedFoods: ['Fortified milk and plant milks', 'Egg yolks', 'Sunlight-exposed mushrooms', 'Fatty fish'],
+          dietaryTips: 'Value fell below your printed lab reference range. Discuss safe therapeutic supplementation with your physician.'
+        });
+      }
+      if (lower.includes('vitamin b12') && !nutritionalInsights.some(n => n.nutrient === 'Vitamin B12')) {
+        nutritionalInsights.push({
+          nutrient: 'Vitamin B12',
+          status: status === 'Critical' ? 'Deficient' : 'Borderline',
+          deficiencyName: 'Low Vitamin B12 (Below Report Reference Range)',
+          possibleCauses: ['Strict vegetarian diet without supplementation', 'Absorption factors'],
+          commonSymptoms: ['Tingling or numbness in extremities', 'Fatigue', 'Cognitive fog'],
+          recommendedFoods: ['Dairy products', 'Fortified cereals', 'Eggs'],
+          dietaryTips: 'Discuss sublingual or oral B12 supplementation with your physician.'
+        });
+      }
+      if (lower.includes('hemoglobin') && !nutritionalInsights.some(n => n.nutrient === 'Iron / Hemoglobin')) {
+        nutritionalInsights.push({
+          nutrient: 'Iron / Hemoglobin',
+          status: status === 'Critical' ? 'Deficient' : 'Borderline',
+          deficiencyName: 'Low Hemoglobin/Iron Marker (Below Report Reference Range)',
+          possibleCauses: ['Low dietary iron', 'Absorption factors'],
+          commonSymptoms: ['Fatigue', 'Reduced stamina', 'Pale skin'],
+          recommendedFoods: ['Spinach', 'Lentils and beans', 'Pomegranate', 'Vitamin C-rich citrus'],
+          dietaryTips: 'Value fell below your printed lab reference range. Consult your doctor for proper clinical evaluation.'
+        });
+      }
+    }
+
     // 1. Process Markdown / Pipe Table rows (| Test | Result | Ref Range | Unit |)
     for (const line of lines) {
       if (line.startsWith('|') && line.endsWith('|')) {
@@ -455,41 +499,7 @@ Output ONLY valid JSON conforming strictly to this structure:
                 clinicalSignificance
               });
 
-              if (testName.toLowerCase().includes('vitamin d') && (status === 'Low' || status === 'Critical')) {
-                nutritionalInsights.push({
-                  nutrient: 'Vitamin D3',
-                  status: status === 'Critical' ? 'Deficient' : 'Borderline',
-                  deficiencyName: 'Low Vitamin D3 (Below Report Reference Range)',
-                  possibleCauses: ['Limited sunlight exposure', 'Dietary insufficiency', 'Absorption factors'],
-                  commonSymptoms: ['Fatigue', 'Bone or muscle discomfort', 'Reduced immunity'],
-                  recommendedFoods: ['Fortified milk and plant milks', 'Egg yolks', 'Sunlight-exposed mushrooms', 'Fatty fish'],
-                  dietaryTips: 'Value fell below your printed lab reference range. Discuss safe therapeutic supplementation with your physician.'
-                });
-              }
-
-              if (testName.toLowerCase().includes('vitamin b12') && (status === 'Low' || status === 'Critical')) {
-                nutritionalInsights.push({
-                  nutrient: 'Vitamin B12',
-                  status: status === 'Critical' ? 'Deficient' : 'Borderline',
-                  deficiencyName: 'Low Vitamin B12 (Below Report Reference Range)',
-                  possibleCauses: ['Strict vegetarian diet without supplementation', 'Absorption factors'],
-                  commonSymptoms: ['Tingling or numbness in extremities', 'Fatigue', 'Cognitive fog'],
-                  recommendedFoods: ['Dairy products', 'Fortified cereals', 'Eggs'],
-                  dietaryTips: 'Discuss sublingual or oral B12 supplementation with your physician.'
-                });
-              }
-
-              if (testName.toLowerCase().includes('hemoglobin') && (status === 'Low' || status === 'Critical')) {
-                nutritionalInsights.push({
-                  nutrient: 'Iron / Hemoglobin',
-                  status: status === 'Critical' ? 'Deficient' : 'Borderline',
-                  deficiencyName: 'Low Hemoglobin/Iron Marker (Below Report Reference Range)',
-                  possibleCauses: ['Low dietary iron', 'Absorption factors'],
-                  commonSymptoms: ['Fatigue', 'Reduced stamina', 'Pale skin'],
-                  recommendedFoods: ['Spinach', 'Lentils and beans', 'Pomegranate', 'Vitamin C-rich citrus'],
-                  dietaryTips: 'Value fell below your printed lab reference range. Consult your doctor for proper clinical evaluation.'
-                });
-              }
+              pushNutritionalInsight(testName, status);
             }
           }
         }
@@ -521,6 +531,7 @@ Output ONLY valid JSON conforming strictly to this structure:
                 explanation: entry.explanation,
                 clinicalSignificance
               });
+              pushNutritionalInsight(entry.name, status);
               break;
             }
           }

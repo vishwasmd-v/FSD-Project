@@ -13,6 +13,8 @@ const CLINICAL_DICT: Record<string, { name: string; category: string; unit: stri
   "hematocrit": { name: "Hematocrit (PCV)", category: "Complete Blood Count", unit: "%", explanation: "Proportion of total blood volume occupied by red blood cells." },
   "mcv": { name: "Mean Corpuscular Volume (MCV)", category: "Complete Blood Count", unit: "fL", explanation: "Average physical size and volume of your red blood cells." },
   "fasting blood glucose": { name: "Fasting Blood Glucose", category: "Metabolic & Glucose", unit: "mg/dL", explanation: "Measures blood sugar concentration after an overnight fasting period." },
+  "fasting blood sugar": { name: "Fasting Blood Sugar", category: "Metabolic & Glucose", unit: "mg/dL", explanation: "Measures blood sugar concentration after an overnight fasting period." },
+  "blood sugar": { name: "Blood Sugar", category: "Metabolic & Glucose", unit: "mg/dL", explanation: "Measures circulating blood glucose levels." },
   "glucose": { name: "Blood Glucose", category: "Metabolic & Glucose", unit: "mg/dL", explanation: "Primary source of energy for the body's cells, transported via bloodstream." },
   "hba1c": { name: "HbA1c (Glycated Hemoglobin)", category: "Metabolic & Glucose", unit: "%", explanation: "Reflects average blood sugar control over the preceding 2 to 3 months." },
   "total cholesterol": { name: "Total Cholesterol", category: "Lipid Profile", unit: "mg/dL", explanation: "Overall measurement of circulating cholesterol including LDL and HDL." },
@@ -30,8 +32,12 @@ const CLINICAL_DICT: Record<string, { name: string; category: string; unit: stri
   "estimated gfr": { name: "Estimated GFR (eGFR)", category: "Kidney Function", unit: "mL/min/1.73m²", explanation: "Estimated rate at which the kidneys filter waste products from blood." },
   "egfr": { name: "Estimated GFR (eGFR)", category: "Kidney Function", unit: "mL/min/1.73m²", explanation: "Estimated rate at which the kidneys filter waste products from blood." },
   "tsh": { name: "TSH (Thyroid Stimulating Hormone)", category: "Thyroid Profile", unit: "mIU/L", explanation: "Pituitary hormone that regulates the thyroid gland's hormone production." },
-  "vitamin d": { name: "25-Hydroxy Vitamin D3", category: "Vitamins & Minerals", unit: "ng/mL", explanation: "Measures circulating Vitamin D essential for calcium absorption, bone strength, and immunity." },
+  "25-hydroxy vitamin d3": { name: "25-Hydroxy Vitamin D3", category: "Vitamins & Minerals", unit: "ng/mL", explanation: "Measures circulating Vitamin D essential for calcium absorption, bone strength, and immunity." },
+  "25-hydroxy vitamin d": { name: "25-Hydroxy Vitamin D3", category: "Vitamins & Minerals", unit: "ng/mL", explanation: "Measures circulating Vitamin D essential for calcium absorption, bone strength, and immunity." },
+  "25-oh vitamin d3": { name: "25-Hydroxy Vitamin D3", category: "Vitamins & Minerals", unit: "ng/mL", explanation: "Measures circulating Vitamin D essential for calcium absorption, bone strength, and immunity." },
   "25-oh vitamin d": { name: "25-Hydroxy Vitamin D3", category: "Vitamins & Minerals", unit: "ng/mL", explanation: "Measures circulating Vitamin D essential for calcium absorption, bone strength, and immunity." },
+  "vitamin d3": { name: "25-Hydroxy Vitamin D3", category: "Vitamins & Minerals", unit: "ng/mL", explanation: "Measures circulating Vitamin D essential for calcium absorption, bone strength, and immunity." },
+  "vitamin d": { name: "25-Hydroxy Vitamin D3", category: "Vitamins & Minerals", unit: "ng/mL", explanation: "Measures circulating Vitamin D essential for calcium absorption, bone strength, and immunity." },
   "vitamin b12": { name: "Vitamin B12 (Cobalamin)", category: "Vitamins & Minerals", unit: "pg/mL", explanation: "Water-soluble vitamin essential for red blood cell formation and neurological health." },
   "ferritin": { name: "Serum Ferritin", category: "Iron Profile", unit: "ng/mL", explanation: "Protein that stores iron inside body cells, reflecting total iron reserves." },
 };
@@ -340,6 +346,59 @@ function analyzeWithDeterministicParser(reportText: string, fileName: string): R
   const detectedBiomarkers: Biomarker[] = [];
   const nutritionalInsights: NutritionalInsight[] = [];
 
+  function pushNutritionalInsight(testName: string, status: Biomarker["status"]) {
+    if (status !== "Low" && status !== "Critical") return;
+    const lower = testName.toLowerCase();
+    if (lower.includes("vitamin d") && !nutritionalInsights.some((n) => n.nutrient.includes("Vitamin D3"))) {
+      nutritionalInsights.push({
+        nutrient: "Vitamin D3 (Cholecalciferol)",
+        status: status === "Critical" ? "Deficient" : "Borderline",
+        deficiencyName: "Vitamin D Deficiency (Markedly Low)",
+        possibleCauses: [
+          "Insufficient direct sunlight exposure",
+          "Limited dietary intake of fortified foods",
+          "Reduced skin synthesis or gastrointestinal absorption",
+        ],
+        commonSymptoms: [
+          "Fatigue and reduced stamina",
+          "Bone, joint, or lower back discomfort",
+          "Muscle weakness",
+          "Frequent respiratory infections",
+        ],
+        recommendedFoods: [
+          "Fortified dairy and plant-based milks",
+          "Egg yolks",
+          "Sunlight-exposed mushrooms",
+          "Fatty fish (salmon, tuna, mackerel)",
+        ],
+        dietaryTips:
+          "Consult your doctor for therapeutic Vitamin D3 supplementation (e.g. weekly 60,000 IU or daily dosing as medically indicated).",
+      });
+    }
+    if (lower.includes("vitamin b12") && !nutritionalInsights.some((n) => n.nutrient.includes("Vitamin B12"))) {
+      nutritionalInsights.push({
+        nutrient: "Vitamin B12 (Cobalamin)",
+        status: status === "Critical" ? "Deficient" : "Borderline",
+        deficiencyName: "Vitamin B12 Deficiency",
+        possibleCauses: ["Strict vegetarian/vegan diet without supplementation", "Gastric absorption factors"],
+        commonSymptoms: ["Numbness or tingling in extremities", "Chronic fatigue", "Cognitive fog"],
+        recommendedFoods: ["Dairy products", "Fortified cereals", "Eggs"],
+        dietaryTips: "Discuss sublingual or oral B12 supplementation with your physician.",
+      });
+    }
+    if (lower.includes("hemoglobin") && !nutritionalInsights.some((n) => n.nutrient.includes("Iron"))) {
+      nutritionalInsights.push({
+        nutrient: "Iron / Hemoglobin",
+        status: status === "Critical" ? "Deficient" : "Borderline",
+        deficiencyName: "Low Hemoglobin (Anemia Risk)",
+        possibleCauses: ["Low dietary iron intake", "Active blood loss", "Impaired intestinal iron absorption"],
+        commonSymptoms: ["Pale skin", "Shortness of breath with exertion", "Dizziness or fatigue"],
+        recommendedFoods: ["Spinach", "Lentils and beans", "Pomegranate", "Beetroot", "Citrus fruits"],
+        dietaryTips: "Consult your doctor for complete iron panel testing before taking iron supplements.",
+      });
+    }
+  }
+
   let patientName = "Submitted Lab Text";
   for (const line of lines) {
     const cleanLine = line.replace(/\*+/g, "").trim();
@@ -377,69 +436,20 @@ function analyzeWithDeterministicParser(reportText: string, fileName: string): R
           const { normalRange, minRef, maxRef } = parseRange(rawRange);
           const { status, clinicalSignificance } = evaluateStatus(numVal, minRef, maxRef, unit, normalRange);
 
-          if (!detectedBiomarkers.some((b) => b.name === testName)) {
-            detectedBiomarkers.push({
-              name: testName,
-              category,
-              value: numVal,
-              unit,
-              normalRange,
-              status,
-              explanation,
-              clinicalSignificance,
-            });
-
-            if (testName.toLowerCase().includes("vitamin d") && (status === "Low" || status === "Critical")) {
-              nutritionalInsights.push({
-                nutrient: "Vitamin D3 (Cholecalciferol)",
-                status: status === "Critical" ? "Deficient" : "Borderline",
-                deficiencyName: "Vitamin D Deficiency (Markedly Low)",
-                possibleCauses: [
-                  "Insufficient direct sunlight exposure",
-                  "Limited dietary intake of fortified foods",
-                  "Reduced skin synthesis or gastrointestinal absorption",
-                ],
-                commonSymptoms: [
-                  "Fatigue and reduced stamina",
-                  "Bone, joint, or lower back discomfort",
-                  "Muscle weakness",
-                  "Frequent respiratory infections",
-                ],
-                recommendedFoods: [
-                  "Fortified dairy and plant-based milks",
-                  "Egg yolks",
-                  "Sunlight-exposed mushrooms",
-                  "Fatty fish (salmon, tuna, mackerel)",
-                ],
-                dietaryTips:
-                  "Consult your doctor for therapeutic Vitamin D3 supplementation (e.g. weekly 60,000 IU or daily dosing as medically indicated).",
+            if (!detectedBiomarkers.some((b) => b.name === testName)) {
+              detectedBiomarkers.push({
+                name: testName,
+                category,
+                value: numVal,
+                unit,
+                normalRange,
+                status,
+                explanation,
+                clinicalSignificance,
               });
-            }
 
-            if (testName.toLowerCase().includes("vitamin b12") && (status === "Low" || status === "Critical")) {
-              nutritionalInsights.push({
-                nutrient: "Vitamin B12 (Cobalamin)",
-                status: status === "Critical" ? "Deficient" : "Borderline",
-                deficiencyName: "Vitamin B12 Deficiency",
-                possibleCauses: ["Strict vegetarian/vegan diet without supplementation", "Gastric absorption factors"],
-                commonSymptoms: ["Numbness or tingling in extremities", "Chronic fatigue", "Cognitive fog"],
-                recommendedFoods: ["Dairy products", "Fortified cereals", "Eggs"],
-                dietaryTips: "Discuss sublingual or oral B12 supplementation with your physician.",
-              });
+              pushNutritionalInsight(testName, status);
             }
-
-            if (testName.toLowerCase().includes("hemoglobin") && (status === "Low" || status === "Critical")) {
-              nutritionalInsights.push({
-                nutrient: "Iron / Hemoglobin",
-                status: status === "Critical" ? "Deficient" : "Borderline",
-                deficiencyName: "Low Hemoglobin (Anemia Risk)",
-                possibleCauses: ["Low dietary iron intake", "Active blood loss", "Impaired intestinal iron absorption"],
-                commonSymptoms: ["Pale skin", "Shortness of breath with exertion", "Dizziness or fatigue"],
-                recommendedFoods: ["Spinach", "Lentils and beans", "Pomegranate", "Beetroot", "Citrus fruits"],
-                dietaryTips: "Consult your doctor for complete iron panel testing before taking iron supplements.",
-              });
-            }
-          }
         }
       }
     }
@@ -469,6 +479,7 @@ function analyzeWithDeterministicParser(reportText: string, fileName: string): R
               explanation: entry.explanation,
               clinicalSignificance,
             });
+            pushNutritionalInsight(entry.name, status);
             break;
           }
         }
