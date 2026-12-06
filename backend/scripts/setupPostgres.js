@@ -11,6 +11,7 @@ const fs = require('fs');
 const path = require('path');
 const { Pool } = require('pg');
 const { getPostgresConnectionString } = require('../config/db');
+const { seedOwnerHospitalFees } = require('./seedOwnerHospitalFees');
 
 async function setupPostgres() {
   console.log('===========================================================');
@@ -44,6 +45,8 @@ async function setupPostgres() {
     const seedSql = fs.readFileSync(seedPath, 'utf8');
     await client.query(seedSql);
     console.log('✅ 16 Initial Bengaluru & Mysuru hospitals verified.');
+
+    await seedOwnerHospitalFees(true);
 
     const { rows } = await client.query('SELECT city, COUNT(*)::int AS count FROM hospitals GROUP BY city ORDER BY city');
     console.log('\nHospitals in Neon PostgreSQL:');

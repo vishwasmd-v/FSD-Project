@@ -31,9 +31,14 @@ async function attachHospitalMetadata(hospitals) {
 
   // Map into hospital objects
   const servicesMap = {};
+  const facilityDescMap = {};
   for (const s of services) {
     if (!servicesMap[s.hospital_id]) servicesMap[s.hospital_id] = [];
     servicesMap[s.hospital_id].push(s.specialty_name);
+    if (s.service_description && String(s.service_description).trim()) {
+      if (!facilityDescMap[s.hospital_id]) facilityDescMap[s.hospital_id] = [];
+      facilityDescMap[s.hospital_id].push(s.service_description.trim());
+    }
   }
 
   const treatmentsMap = {};
@@ -42,12 +47,25 @@ async function attachHospitalMetadata(hospitals) {
     treatmentsMap[t.hospital_id].push(t);
   }
 
-  return hospitals.map(h => ({
-    ...h,
-    directionsUrl: buildDirectionsUrl(h),
-    specialties: servicesMap[h.id] || [],
-    treatment_estimates: treatmentsMap[h.id] || []
-  }));
+  return hospitals.map(h => {
+    const derivedFacilities = [];
+    if (h.emergency_24x7) derivedFacilities.push('24/7 Emergency');
+    if (h.cashless_insurance_available) derivedFacilities.push('Cashless Insurance');
+    if (h.icu_beds_count && Number(h.icu_beds_count) > 0) derivedFacilities.push(`ICU (${h.icu_beds_count} beds)`);
+    if (facilityDescMap[h.id]) {
+      for (const desc of facilityDescMap[h.id]) {
+        if (!derivedFacilities.includes(desc)) derivedFacilities.push(desc);
+      }
+    }
+
+    return {
+      ...h,
+      directionsUrl: buildDirectionsUrl(h),
+      specialties: servicesMap[h.id] || [],
+      facilities: derivedFacilities,
+      treatment_estimates: treatmentsMap[h.id] || []
+    };
+  });
 }
 
 /**
@@ -345,6 +363,7 @@ async function searchHospitals(req, res, next) {
       locality,
       specialty,
       condition,
+      search,
       treatmentName,
       maxBudget,
       userLatitude,
@@ -353,7 +372,9 @@ async function searchHospitals(req, res, next) {
     } = req.query;
 
     const locationTerm = (location || locality || '').trim();
-    const mappedSpecialties = condition ? googlePlacesService.mapConditionToSpecialties(condition) : [];
+    const mappedSpecialties = condition
+      ? googlePlacesService.mapConditionToSpecialties(condition)
+      : (search ? googlePlacesService.mapConditionToSpecialties(search) : []);
     const targetSpecialty = specialty && specialty !== 'All' ? specialty.trim() : '';
 
     // Resolve user coordinates if location text provided but GPS coordinates are absent
@@ -421,6 +442,7 @@ async function searchHospitals(req, res, next) {
       location: locationTerm,
       specialty: targetSpecialty,
       condition,
+      search,
       treatmentName,
       maxBudget,
       userLatitude: resolvedLat,
@@ -430,6 +452,7 @@ async function searchHospitals(req, res, next) {
     const combined = [
       ...recommendations.results.within_budget,
       ...recommendations.results.slightly_above_budget,
+      ...(recommendations.results.above_budget || []),
       ...recommendations.results.price_unavailable
     ];
 

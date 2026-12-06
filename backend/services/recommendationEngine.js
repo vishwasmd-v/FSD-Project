@@ -43,6 +43,80 @@ function buildDirectionsUrl(hospital) {
   return `https://www.google.com/maps/dir/?api=1&destination=${dest}${hospital.google_place_id ? `&destination_place_id=${encodeURIComponent(hospital.google_place_id)}` : ''}`;
 }
 
+function specialtyMatchesTerm(candidateText, requestedSpecialties = []) {
+  if (!requestedSpecialties || requestedSpecialties.length === 0) return true;
+  const text = String(candidateText || '').toLowerCase();
+  if (!text) return false;
+
+  return requestedSpecialties.some((reqSpec) => {
+    const reqLower = String(reqSpec || '').toLowerCase().trim();
+    if (!reqLower) return false;
+    if (text.includes(reqLower)) return true;
+
+    // Group clinically equivalent specialty names (e.g., General Medicine <-> Internal Medicine)
+    if ((reqLower.includes('general medicine') || reqLower.includes('internal medicine') || reqLower.includes('general practitioner')) &&
+        (text.includes('general medicine') || text.includes('internal medicine') || text.includes('general practitioner'))) {
+      return true;
+    }
+    if ((reqLower.includes('general surgery') || reqLower.includes('gi surgery')) &&
+        (text.includes('general surgery') || text.includes('gi surgery') || text.includes('laparoscopic') || text.includes('bariatric'))) {
+      return true;
+    }
+    if ((reqLower.includes('cardiology') || reqLower.includes('cardiothoracic')) &&
+        (text.includes('cardiology') || text.includes('cardiothoracic'))) {
+      return true;
+    }
+    if (reqLower.includes('gynecology') && text.includes('gynecology')) return true;
+    if (reqLower.includes('urolog') && text.includes('urolog')) return true;
+    if (reqLower.includes('psych') && text.includes('psych')) return true;
+    if (reqLower.includes('orthoped') && text.includes('orthoped')) return true;
+    if (reqLower.includes('neuro') && text.includes('neuro')) return true;
+    return false;
+  });
+}
+
+function parseFeeMetadata(estimate, requestedSpecialties, budgetLimit) {
+  const minCost = estimate.min_cost !== null && estimate.min_cost !== undefined ? parseFloat(estimate.min_cost) : null;
+  const maxCost = estimate.max_cost !== null && estimate.max_cost !== undefined ? parseFloat(estimate.max_cost) : null;
+  const notes = String(estimate.notes || '');
+
+  const deptMatch = notes.match(/Department:\s*([^|]+)/i);
+  const docMatch = notes.match(/Doctor:\s*([^|]+)/i);
+
+  let department = deptMatch ? deptMatch[1].trim() : '';
+  let doctorName = docMatch ? docMatch[1].trim() : null;
+
+  if (!department && estimate.treatment_name) {
+    const parts = String(estimate.treatment_name).split(/\s+—\s+|\s+-\s+/);
+    department = parts[0].trim();
+    if (!doctorName && parts[1] && /^(Dr\.|Ms\.)/i.test(parts[1].trim())) {
+      doctorName = parts[1].trim();
+    }
+  }
+
+  const displayFee =
+    minCost !== null
+      ? `₹${minCost}${maxCost !== null && maxCost !== minCost ? ` – ₹${maxCost}` : ''}`
+      : 'Contact hospital for consultation fees';
+
+  const searchHaystack = `${estimate.treatment_name || ''} ${department} ${doctorName || ''} ${notes}`;
+  const matchesSearch = specialtyMatchesTerm(searchHaystack, requestedSpecialties);
+  const withinBudget = budgetLimit === null || (minCost !== null && minCost <= budgetLimit);
+
+  return {
+    treatmentName: estimate.treatment_name,
+    department: department || estimate.treatment_name,
+    doctorName,
+    minCost,
+    maxCost,
+    displayFee,
+    withinBudget,
+    matchesSearch,
+    priceSource: estimate.price_source || 'Owner Provided Fee Schedule',
+    notes,
+  };
+}
+
 /**
  * Evaluates and ranks hospitals against user budget, condition, location, and clinical criteria
  * @param {Array} hospitals - List of hospital records from MySQL / Google Places
@@ -56,6 +130,7 @@ function recommendHospitals(hospitals, criteria) {
     location,
     specialty,
     condition,
+    search,
     treatmentName,
     maxBudget,
     userLatitude,
@@ -63,30 +138,77 @@ function recommendHospitals(hospitals, criteria) {
   } = criteria;
 
   const targetLocality = locality || location || '';
+  const searchTerm = String(search || '').trim();
   const budgetLimit = maxBudget ? parseFloat(maxBudget) : null;
   const mappedSpecialties = condition ? googlePlacesService.mapConditionToSpecialties(condition) : [];
+  const searchMappedSpecialties = searchTerm ? googlePlacesService.mapConditionToSpecialties(searchTerm) : [];
   const requestedSpecialties = specialty && specialty !== 'All'
     ? [specialty]
-    : mappedSpecialties;
+    : (mappedSpecialties.length > 0 ? mappedSpecialties : []);
+  const feeMatchSpecialties = requestedSpecialties.length > 0 ? requestedSpecialties : searchMappedSpecialties;
 
   const categorized = {
     within_budget: [],
     slightly_above_budget: [],
+    above_budget: [],
     price_unavailable: []
   };
 
   for (const hospital of hospitals) {
-    // 1. Specialty / medical condition match check
-    const matchesSpecialty =
-      requestedSpecialties.length === 0 ||
-      (hospital.specialties &&
-        hospital.specialties.some((s) =>
-          requestedSpecialties.some((reqSpec) => s.toLowerCase().includes(reqSpec.toLowerCase()))
-        ));
+    const estimates = hospital.treatment_estimates || [];
+    const parsedFees = estimates
+      .filter((t) => t.min_cost !== null && t.min_cost !== undefined)
+      .map((t) => parseFeeMetadata(t, feeMatchSpecialties, budgetLimit));
 
-    if (requestedSpecialties.length > 0 && !matchesSpecialty) {
+    // Order individual consultation fees cleanly: matching specialty first, within budget first, lowest fee first
+    parsedFees.sort((a, b) => {
+      if (a.matchesSearch !== b.matchesSearch) return a.matchesSearch ? -1 : 1;
+      if (budgetLimit !== null && a.withinBudget !== b.withinBudget) return a.withinBudget ? -1 : 1;
+      return (a.minCost ?? 999999) - (b.minCost ?? 999999);
+    });
+
+    // 1. Specialty / medical condition match check
+    const matchesHospitalSpecialties =
+      requestedSpecialties.length === 0 ||
+      (hospital.specialties && hospital.specialties.some((s) => specialtyMatchesTerm(s, requestedSpecialties))) ||
+      parsedFees.some((f) => f.matchesSearch);
+
+    // If condition was entered cleanly with no predefined keyword, match substring directly against specialties / fees
+    const rawConditionLower = String(condition || '').toLowerCase().trim();
+    const matchesRawCondition =
+      !rawConditionLower ||
+      requestedSpecialties.length > 0 ||
+      (hospital.specialties && hospital.specialties.some((s) => s.toLowerCase().includes(rawConditionLower))) ||
+      parsedFees.some((f) => `${f.treatmentName} ${f.department} ${f.notes}`.toLowerCase().includes(rawConditionLower));
+
+    if ((requestedSpecialties.length > 0 && !matchesHospitalSpecialties) || !matchesRawCondition) {
       continue;
     }
+
+    // Optional free-text search match (hospital name, locality, specialty, doctor name, or mapped disease)
+    if (searchTerm) {
+      const sLower = searchTerm.toLowerCase();
+      const matchesNameOrLoc =
+        (hospital.name && hospital.name.toLowerCase().includes(sLower)) ||
+        (hospital.locality && hospital.locality.toLowerCase().includes(sLower)) ||
+        (hospital.address && hospital.address.toLowerCase().includes(sLower));
+      const matchesSpec =
+        (hospital.specialties && hospital.specialties.some((s) => s.toLowerCase().includes(sLower))) ||
+        (searchMappedSpecialties.length > 0 &&
+          ((hospital.specialties && hospital.specialties.some((s) => specialtyMatchesTerm(s, searchMappedSpecialties))) ||
+            parsedFees.some((f) => specialtyMatchesTerm(`${f.treatmentName} ${f.department}`, searchMappedSpecialties))));
+      const matchesDoctorOrFee = parsedFees.some(
+        (f) =>
+          (f.doctorName && f.doctorName.toLowerCase().includes(sLower)) ||
+          f.treatmentName.toLowerCase().includes(sLower) ||
+          f.department.toLowerCase().includes(sLower)
+      );
+      if (!matchesNameOrLoc && !matchesSpec && !matchesDoctorOrFee) {
+        continue;
+      }
+    }
+
+    const matchesSpecialty = matchesHospitalSpecialties;
 
     // 2. Locality preference check
     const isPreferredLocality = targetLocality && hospital.locality &&
@@ -101,29 +223,45 @@ function recommendHospitals(hospitals, criteria) {
 
     const directionsUrl = buildDirectionsUrl(hospital);
 
-    // 4. Treatment pricing evaluation
-    // Find matching treatment estimate or general consultation
-    let matchingTreatment = null;
-    const estimates = hospital.treatment_estimates || [];
+    // 4. Treatment pricing evaluation: prioritize specialty-matching & within-budget fees first
+    let matchingFeeOption = null;
     if (treatmentName) {
-      matchingTreatment = estimates.find(
-        t => t.treatment_name.toLowerCase().includes(treatmentName.toLowerCase())
-      ) || null;
-    } else {
-      // If no specific treatment requested, prefer estimates that have an actual min_cost
-      matchingTreatment = estimates.find(t => t.min_cost !== null) || estimates[0] || null;
+      matchingFeeOption =
+        parsedFees.find((f) => f.treatmentName.toLowerCase().includes(treatmentName.toLowerCase())) || null;
+    } else if (parsedFees.length > 0) {
+      if (feeMatchSpecialties.length > 0) {
+        matchingFeeOption = parsedFees.find((f) => f.matchesSearch) || parsedFees[0];
+      } else {
+        matchingFeeOption = parsedFees[0];
+      }
     }
 
-    const minCost = matchingTreatment?.min_cost ? parseFloat(matchingTreatment.min_cost) : null;
-    const maxCost = matchingTreatment?.max_cost ? parseFloat(matchingTreatment.max_cost) : null;
-    const priceSource = matchingTreatment?.price_source || 'Price not available – Contact hospital';
-    const isPriceVerified = matchingTreatment?.verification_status === 'verified';
+    const minCost = matchingFeeOption ? matchingFeeOption.minCost : null;
+    const maxCost = matchingFeeOption ? matchingFeeOption.maxCost : null;
+    const priceSource = matchingFeeOption?.priceSource || estimates[0]?.price_source || 'Price not available – Contact hospital';
+    const isPriceVerified = Boolean(matchingFeeOption);
+
+    // Build matched/relevant specialties first so UI cards prioritize searched specialties
+    const hospitalSpecs = Array.isArray(hospital.specialties) ? hospital.specialties : [];
+    const relevantSpecialties = feeMatchSpecialties.length > 0
+      ? [
+          ...hospitalSpecs.filter((s) => specialtyMatchesTerm(s, feeMatchSpecialties)),
+          ...hospitalSpecs.filter((s) => !specialtyMatchesTerm(s, feeMatchSpecialties)),
+        ]
+      : hospitalSpecs;
+
+    // Display strictly verified consultation options for the searched specialty/hospital
+    const consultationOptions = feeMatchSpecialties.length > 0
+      ? (parsedFees.some((f) => f.matchesSearch) ? parsedFees.filter((f) => f.matchesSearch) : parsedFees)
+      : parsedFees;
 
     // 5. Build transparent rationale
     const rationalePoints = [];
 
-    if (specialty && matchesSpecialty) {
-      rationalePoints.push(`Matches your required medical department (${specialty})`);
+    if ((specialty || condition) && matchesSpecialty) {
+      rationalePoints.push(
+        `Matches your required medical department (${relevantSpecialties[0] || specialty || condition})`
+      );
     } else {
       rationalePoints.push(`Empanelled facility in ${hospital.city} (${hospital.locality})`);
     }
@@ -138,71 +276,73 @@ function recommendHospitals(hospitals, criteria) {
       rationalePoints.push('Hospital directory details are pending official verification');
     }
 
+    const commonFields = {
+      ...hospital,
+      specialties: relevantSpecialties,
+      relevantSpecialties,
+      consultationOptions,
+      facilities: Array.isArray(hospital.facilities) ? hospital.facilities : [],
+      distanceKm,
+      directionsUrl,
+      matchedTreatment: matchingFeeOption?.treatmentName || estimates[0]?.treatment_name || 'General Medical Consultation',
+    };
+
     // Categorize by budget
     if (budgetLimit === null || minCost === null) {
-      // No budget specified or price is not yet available
-      rationalePoints.push('Official treatment tariff is unverified or unavailable - please contact the hospital directly for quotations.');
-      
+      if (minCost === null) {
+        rationalePoints.push('Official treatment tariff is unverified or unavailable - please contact the hospital directly for quotations.');
+      }
+
       categorized.price_unavailable.push({
-        ...hospital,
-        distanceKm,
-        directionsUrl,
-        matchedTreatment: matchingTreatment?.treatment_name || 'General Medical Consultation',
+        ...commonFields,
         priceCategory: 'price_unavailable',
-        displayPrice: 'Price not available – Contact hospital',
+        minCost,
+        maxCost,
+        displayPrice:
+          minCost !== null
+            ? `₹${minCost}${maxCost && maxCost !== minCost ? ' - ₹' + maxCost : ''}`
+            : 'Price not available – Contact hospital',
         priceSource,
-        isPriceVerified: false,
+        isPriceVerified,
         recommendationRationale: rationalePoints.join('. ') + '.'
       });
     } else if (minCost <= budgetLimit) {
-      // Within budget
       const savings = Math.round(budgetLimit - minCost);
       rationalePoints.push(`Estimated starting tariff (₹${minCost}) is within your specified budget of ₹${budgetLimit} (₹${savings} headroom).`);
-      
+
       categorized.within_budget.push({
-        ...hospital,
-        distanceKm,
-        directionsUrl,
-        matchedTreatment: matchingTreatment.treatment_name,
+        ...commonFields,
         priceCategory: 'within_budget',
         minCost,
         maxCost,
-        displayPrice: `₹${minCost}${maxCost ? ' - ₹' + maxCost : ''}`,
+        displayPrice: `₹${minCost}${maxCost && maxCost !== minCost ? ' - ₹' + maxCost : ''}`,
         priceSource,
         isPriceVerified,
         recommendationRationale: rationalePoints.join('. ') + '.'
       });
     } else if (minCost <= budgetLimit * 1.25) {
-      // Slightly above budget (within 25%)
       const excess = Math.round(minCost - budgetLimit);
       rationalePoints.push(`Starting tariff (₹${minCost}) is slightly above your budget by ₹${excess} (approx. ${Math.round((excess / budgetLimit) * 100)}%).`);
-      
+
       categorized.slightly_above_budget.push({
-        ...hospital,
-        distanceKm,
-        directionsUrl,
-        matchedTreatment: matchingTreatment.treatment_name,
+        ...commonFields,
         priceCategory: 'slightly_above_budget',
         minCost,
         maxCost,
-        displayPrice: `₹${minCost}${maxCost ? ' - ₹' + maxCost : ''}`,
+        displayPrice: `₹${minCost}${maxCost && maxCost !== minCost ? ' - ₹' + maxCost : ''}`,
         priceSource,
         isPriceVerified,
         recommendationRationale: rationalePoints.join('. ') + '.'
       });
     } else {
-      // Exceeds budget significantly, include in price_unavailable or secondary group with clear disclaimer
       rationalePoints.push(`Starting tariff (₹${minCost}) exceeds your current budget limit of ₹${budgetLimit}.`);
-      
-      categorized.price_unavailable.push({
-        ...hospital,
-        distanceKm,
-        directionsUrl,
-        matchedTreatment: matchingTreatment.treatment_name,
+
+      categorized.above_budget.push({
+        ...commonFields,
         priceCategory: 'above_budget',
         minCost,
         maxCost,
-        displayPrice: `₹${minCost}${maxCost ? ' - ₹' + maxCost : ''}`,
+        displayPrice: `₹${minCost}${maxCost && maxCost !== minCost ? ' - ₹' + maxCost : ''}`,
         priceSource,
         isPriceVerified,
         recommendationRationale: rationalePoints.join('. ') + '.'
@@ -210,12 +350,15 @@ function recommendHospitals(hospitals, criteria) {
     }
   }
 
-  // Sort within groups by locality preference, shortest distance, rating (if sourced), or name
+  // Prioritize within-budget cost/options first when budget is supplied, then locality, distance, rating, and name
   const sortComparator = (a, b) => {
     const aLocMatch = targetLocality && a.locality && a.locality.toLowerCase().includes(targetLocality.toLowerCase());
     const bLocMatch = targetLocality && b.locality && b.locality.toLowerCase().includes(targetLocality.toLowerCase());
     if (aLocMatch && !bLocMatch) return -1;
     if (bLocMatch && !aLocMatch) return 1;
+    if (budgetLimit !== null && a.minCost !== null && b.minCost !== null && a.minCost !== b.minCost) {
+      return a.minCost - b.minCost;
+    }
     if (a.distanceKm !== null && b.distanceKm !== null && a.distanceKm !== b.distanceKm) {
       return a.distanceKm - b.distanceKm;
     }
@@ -225,6 +368,7 @@ function recommendHospitals(hospitals, criteria) {
 
   categorized.within_budget.sort(sortComparator);
   categorized.slightly_above_budget.sort(sortComparator);
+  categorized.above_budget.sort(sortComparator);
   categorized.price_unavailable.sort(sortComparator);
 
   return {

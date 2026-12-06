@@ -9,6 +9,7 @@
 const path = require('path');
 require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
 const { pool, dbConfig } = require('../config/db');
+const { seedOwnerHospitalFees } = require('./seedOwnerHospitalFees');
 
 async function columnExists(conn, dbName, tableName, columnName) {
   const [rows] = await conn.query(
@@ -96,6 +97,7 @@ async function runPhase7Migrations(closePool = true) {
     }
 
     console.log('✅ Phase 7+ database migrations verified and up to date.');
+    await seedOwnerHospitalFees(false);
   } finally {
     conn.release();
     if (closePool) {

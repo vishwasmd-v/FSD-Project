@@ -81,7 +81,9 @@ function mapBackendHospital(h: any): Hospital {
     icuBedsAvailable: h.icu_beds_count ?? null,
     generalBedsAvailable: h.general_beds_count ?? null,
     specialties: Array.isArray(h.specialties) ? h.specialties : [],
-    facilities: [],
+    relevantSpecialties: Array.isArray(h.relevantSpecialties) ? h.relevantSpecialties : [],
+    facilities: Array.isArray(h.facilities) ? h.facilities : [],
+    consultationOptions: Array.isArray(h.consultationOptions) ? h.consultationOptions : [],
     treatmentCosts,
     reviews: [],
     phone: h.contact_number || null,
@@ -141,6 +143,7 @@ export default function HospitalsPage() {
         location: locationQuery.trim() || undefined,
         specialty: selectedSpecialty !== "All" ? selectedSpecialty : undefined,
         condition: conditionQuery.trim() || undefined,
+        search: searchQuery.trim() || undefined,
         maxBudget: maxBudget ? Number(maxBudget) : undefined,
         userLatitude: userCoords?.lat ?? null,
         userLongitude: userCoords?.lng ?? null,
@@ -160,7 +163,7 @@ export default function HospitalsPage() {
     } finally {
       setLoading(false);
     }
-  }, [selectedCity, locationQuery, selectedSpecialty, conditionQuery, maxBudget, userCoords]);
+  }, [selectedCity, locationQuery, selectedSpecialty, conditionQuery, searchQuery, maxBudget, userCoords]);
 
   useEffect(() => {
     hospitalsApi
@@ -174,7 +177,10 @@ export default function HospitalsPage() {
   }, []);
 
   useEffect(() => {
-    runHospitalSearch();
+    const timer = setTimeout(() => {
+      runHospitalSearch();
+    }, 180);
+    return () => clearTimeout(timer);
   }, [runHospitalSearch]);
 
   const handleUseMyLocation = () => {
@@ -193,12 +199,21 @@ export default function HospitalsPage() {
   };
 
   const filteredHospitals = hospitals.filter((h) => {
+    const q = searchQuery.toLowerCase().trim();
     const matchesSearch =
-      !searchQuery.trim() ||
-      h.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      h.locality.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (h.address && h.address.toLowerCase().includes(searchQuery.toLowerCase())) ||
-      h.specialties.some((s) => s.toLowerCase().includes(searchQuery.toLowerCase()));
+      !q ||
+      h.name.toLowerCase().includes(q) ||
+      h.locality.toLowerCase().includes(q) ||
+      (h.address && h.address.toLowerCase().includes(q)) ||
+      h.specialties.some((s) => s.toLowerCase().includes(q)) ||
+      (h.consultationOptions &&
+        h.consultationOptions.some(
+          (c) =>
+            c.treatmentName.toLowerCase().includes(q) ||
+            c.department.toLowerCase().includes(q) ||
+            (c.doctorName && c.doctorName.toLowerCase().includes(q))
+        )) ||
+      (mappedSpecialties.length > 0 && h.specialties.length > 0);
 
     const matchesEmergency = !emergencyOnly || h.emergency24x7;
     const matchesCashless = !cashlessOnly || h.cashlessInsurance;
@@ -294,7 +309,7 @@ export default function HospitalsPage() {
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Hospital name..."
+              placeholder="Hospital, doctor, or disease..."
               className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-slate-200 bg-slate-50/70 text-slate-900 text-xs font-medium focus:ring-2 focus:ring-teal-500 focus:bg-white focus:outline-none"
             />
           </div>
@@ -343,7 +358,9 @@ export default function HospitalsPage() {
               className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-slate-200 bg-slate-50/70 text-slate-800 text-xs font-semibold focus:ring-2 focus:ring-teal-500 focus:bg-white focus:outline-none"
             >
               <option value="">Any Treatment Budget</option>
+              <option value="300">Within ₹300</option>
               <option value="500">Within ₹500</option>
+              <option value="750">Within ₹750</option>
               <option value="1000">Within ₹1,000</option>
               <option value="2500">Within ₹2,500</option>
               <option value="10000">Within ₹10,000</option>

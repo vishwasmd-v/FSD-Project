@@ -10,6 +10,19 @@ export interface TreatmentCost {
   roomRentPerDay: number;
 }
 
+export interface ConsultationFeeOption {
+  treatmentName: string;
+  department: string;
+  doctorName?: string | null;
+  minCost: number | null;
+  maxCost: number | null;
+  displayFee: string;
+  withinBudget?: boolean;
+  matchesSearch?: boolean;
+  priceSource?: string;
+  notes?: string;
+}
+
 export interface HospitalReview {
   id: string;
   author: string;
@@ -31,7 +44,9 @@ export interface Hospital {
   reviewCount: number | null;
   budgetTier: BudgetTier | 'Unverified';
   specialties: string[];
+  relevantSpecialties?: string[];
   facilities: string[];
+  consultationOptions?: ConsultationFeeOption[];
   cashlessInsurance: boolean;
   emergency24x7: boolean;
   icuBedsAvailable: number | null;

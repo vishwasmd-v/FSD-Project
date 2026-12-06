@@ -71,12 +71,12 @@ async function runHospitalTestSuite() {
 
   try {
     // -------------------------------------------------------------
-    // Test 1: Sourced Hospital Listing (All 16 hospitals returned)
+    // Test 1: Sourced Hospital Listing (All 17 seeded hospitals returned)
     // -------------------------------------------------------------
     const resAll = await makeRequest('GET', '/api/hospitals');
     assert(
-      resAll.status === 200 && resAll.data.success && resAll.data.count === 16,
-      'Returns all 16 owner-requested hospitals in Bengaluru and Mysuru',
+      resAll.status === 200 && resAll.data.success && resAll.data.count === 17,
+      'Returns all 17 owner-requested hospitals in Bengaluru and Mysuru',
       `Got count: ${resAll.data?.count}, status: ${resAll.status}`
     );
 
@@ -89,18 +89,18 @@ async function runHospitalTestSuite() {
     const noFabricatedRatings = allHospitals.every(h => h.rating === null || h.rating_source !== null);
 
     assert(
-      pendingHospitals.length === 16 && sourceVerified && noFabricatedRatings,
-      'All 16 initial hospitals marked as pending verification with owner_reference source (zero fabricated ratings)',
-      `Pending: ${pendingHospitals.length}/16, SourceVerified: ${sourceVerified}`
+      pendingHospitals.length === 17 && sourceVerified && noFabricatedRatings,
+      'All 17 seeded hospitals marked as pending verification with owner_reference source (zero fabricated ratings)',
+      `Pending: ${pendingHospitals.length}/17, SourceVerified: ${sourceVerified}`
     );
 
     // -------------------------------------------------------------
-    // Test 3: City Filtering - Bengaluru (11 hospitals)
+    // Test 3: City Filtering - Bengaluru (12 hospitals)
     // -------------------------------------------------------------
     const resBlr = await makeRequest('GET', '/api/hospitals?city=Bengaluru');
     assert(
-      resBlr.status === 200 && resBlr.data.count === 11 && resBlr.data.data.every(h => h.city === 'Bengaluru'),
-      'Filters hospitals strictly by city: Bengaluru returns exactly 11 hospitals',
+      resBlr.status === 200 && resBlr.data.count === 12 && resBlr.data.data.every(h => h.city === 'Bengaluru'),
+      'Filters hospitals strictly by city: Bengaluru returns all 12 Bengaluru hospitals',
       `Count: ${resBlr.data?.count}`
     );
 
@@ -224,29 +224,30 @@ async function runHospitalTestSuite() {
 
     assert(
       resRecWithin.status === 200 && 
-      recWithin.length > 0 && 
-      recWithin[0].name === 'Apollo Hospitals' &&
+      recWithin.length >= 4 && 
+      recWithin[0].name === 'BMS Hospital' &&
+      recWithin.some(h => h.name === 'Apollo Hospitals') &&
       recWithin[0].recommendationRationale.includes('within your specified budget') &&
       recUnavail.length > 0 &&
       recUnavail[0].recommendationRationale.includes('Official treatment tariff is unverified or unavailable'),
-      'Recommendation engine categorizes within-budget hospitals and unverified hospitals with clear rationale',
-      `Within count: ${recWithin.length}, Unavailable count: ${recUnavail.length}`
+      'Recommendation engine categorizes within-budget hospitals (prioritizing lowest verified fee) and unverified hospitals cleanly',
+      `Within count: ${recWithin.length}, First: ${recWithin[0]?.name}, Unavailable count: ${recUnavail.length}`
     );
 
     // -------------------------------------------------------------
     // Test 13: Recommendation Engine - Slightly Above Budget
     // -------------------------------------------------------------
-    // Apollo Hospitals has tariff ₹750. If user budget is ₹600, ₹750 is within 125% of ₹600 (threshold = 750)
+    // Apollo Cardiology (Dr. K B Prasad) is ₹1,000. At maxBudget=850, 125% = 1062.5 so ₹1,000 is slightly above budget
     const resRecAbove = await makeRequest(
       'GET', 
-      '/api/hospitals/recommendations?city=Bengaluru&specialty=Cardiology&maxBudget=600'
+      '/api/hospitals/recommendations?city=Bengaluru&specialty=Cardiology&maxBudget=850'
     );
     const recAbove = resRecAbove.data?.results?.slightly_above_budget || [];
 
     assert(
       resRecAbove.status === 200 &&
       recAbove.length > 0 &&
-      recAbove[0].name === 'Apollo Hospitals' &&
+      recAbove.some(h => h.name === 'Apollo Hospitals') &&
       recAbove[0].recommendationRationale.includes('slightly above your budget'),
       'Recommendation engine identifies hospitals slightly above budget with excess calculation',
       `Slightly above count: ${recAbove.length}`

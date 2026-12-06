@@ -190,6 +190,7 @@ export const hospitalsApi = {
     location?: string;
     specialty?: string;
     condition?: string;
+    search?: string;
     treatmentName?: string;
     maxBudget?: number | string;
     userLatitude?: number | null;

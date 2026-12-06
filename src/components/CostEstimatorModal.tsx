@@ -98,8 +98,10 @@ export default function CostEstimatorModal({
                     Reported Range
                   </span>
                   <div className="text-2xl font-black text-slate-900">
-                    {formatCurrency(selectedCost.minCost)} -{" "}
-                    {formatCurrency(selectedCost.maxCost)}
+                    {formatCurrency(selectedCost.minCost)}
+                    {selectedCost.maxCost !== selectedCost.minCost
+                      ? ` - ${formatCurrency(selectedCost.maxCost)}`
+                      : ""}
                   </div>
                 </div>
                 {selectedCost.consultationFee ? (
@@ -113,6 +115,30 @@ export default function CostEstimatorModal({
                   </div>
                 ) : null}
               </div>
+
+              {hospital.consultationOptions && hospital.consultationOptions.length > 0 && (
+                <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-2">
+                  <h5 className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                    Individual Specialty &amp; Doctor Consultation Fees
+                  </h5>
+                  <div className="divide-y divide-slate-100 max-h-56 overflow-y-auto">
+                    {hospital.consultationOptions.map((opt, idx) => (
+                      <div key={`${opt.treatmentName}-${idx}`} className="py-2 flex items-start justify-between gap-3 text-xs">
+                        <div>
+                          <div className="font-semibold text-slate-800">
+                            {opt.doctorName ? `${opt.doctorName}` : opt.treatmentName}
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            {opt.department}
+                            {opt.notes && opt.notes.includes("Online") ? " • In-person & online note available" : ""}
+                          </div>
+                        </div>
+                        <span className="font-bold text-teal-700 shrink-0">{opt.displayFee}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               <div className="flex items-start space-x-2 text-xs text-slate-500 pt-1">
                 <Info className="w-4 h-4 text-teal-600 shrink-0 mt-0.5" />
