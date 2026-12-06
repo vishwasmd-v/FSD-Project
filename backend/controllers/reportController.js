@@ -13,9 +13,66 @@
 
 const fs = require('fs');
 const path = require('path');
-const { query } = require('../config/db');
+const { query, isPostgres } = require('../config/db');
 const ocrService = require('../services/ocrService');
 const geminiService = require('../services/geminiService');
+const storageService = require('../services/storageService');
+
+async function upsertReportAnalysis(reportId, analysisOutput) {
+  const params = [
+    reportId,
+    analysisOutput.overallHealthSummary,
+    analysisOutput.riskAssessment,
+    JSON.stringify(analysisOutput.biomarkers || []),
+    JSON.stringify(analysisOutput.nutritionalInsights || []),
+    analysisOutput.recommendedSpecialist,
+    JSON.stringify(analysisOutput.suggestedQuestionsForDoctor || []),
+    JSON.stringify(analysisOutput.actionableFollowUps || []),
+    analysisOutput.medicalDisclaimer,
+    analysisOutput.geminiModelUsed
+  ];
+
+  if (isPostgres()) {
+    await query(
+      `INSERT INTO report_analyses (
+        report_id, overall_health_summary, risk_assessment, extracted_biomarkers,
+        nutritional_deficiencies, recommended_specialist, suggested_doctor_questions,
+        actionable_next_steps, educational_disclaimer, gemini_model_used
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (report_id) DO UPDATE SET
+        overall_health_summary = EXCLUDED.overall_health_summary,
+        risk_assessment = EXCLUDED.risk_assessment,
+        extracted_biomarkers = EXCLUDED.extracted_biomarkers,
+        nutritional_deficiencies = EXCLUDED.nutritional_deficiencies,
+        recommended_specialist = EXCLUDED.recommended_specialist,
+        suggested_doctor_questions = EXCLUDED.suggested_doctor_questions,
+        actionable_next_steps = EXCLUDED.actionable_next_steps,
+        educational_disclaimer = EXCLUDED.educational_disclaimer,
+        gemini_model_used = EXCLUDED.gemini_model_used`,
+      params
+    );
+    return;
+  }
+
+  await query(
+    `INSERT INTO report_analyses (
+      report_id, overall_health_summary, risk_assessment, extracted_biomarkers,
+      nutritional_deficiencies, recommended_specialist, suggested_doctor_questions,
+      actionable_next_steps, educational_disclaimer, gemini_model_used
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON DUPLICATE KEY UPDATE
+      overall_health_summary = VALUES(overall_health_summary),
+      risk_assessment = VALUES(risk_assessment),
+      extracted_biomarkers = VALUES(extracted_biomarkers),
+      nutritional_deficiencies = VALUES(nutritional_deficiencies),
+      recommended_specialist = VALUES(recommended_specialist),
+      suggested_doctor_questions = VALUES(suggested_doctor_questions),
+      actionable_next_steps = VALUES(actionable_next_steps),
+      educational_disclaimer = VALUES(educational_disclaimer),
+      gemini_model_used = VALUES(gemini_model_used)`,
+    params
+  );
+}
 
 /**
  * Helper to format file size in human-readable units (KB, MB)
@@ -69,8 +126,12 @@ function formatReportResult(report, analysis = null, member = null) {
 
   const normalCount = biomarkers.filter(b => b.status === 'Normal').length;
   const abnormalCount = biomarkers.filter(b => b.status === 'Low' || b.status === 'High' || b.status === 'Critical').length;
-  const modelLabel = analysis?.gemini_model_used || 'Standard';
-  const aiAvailable = report.ai_status === 'completed' && !modelLabel.includes('Unavailable');
+  const modelLabel = analysis?.gemini_model_used || 'MediWise Clinical Parser (AI Unavailable)';
+  const aiAvailable =
+    report.ai_status === 'completed' &&
+    !modelLabel.includes('Unavailable') &&
+    !modelLabel.includes('Clinical Parser') &&
+    !modelLabel.includes('Diagnostics Engine');
 
   return {
     id: String(report.id),
@@ -97,7 +158,7 @@ function formatReportResult(report, analysis = null, member = null) {
     aiAvailable,
     aiStatusMessage: aiAvailable
       ? `Clinical explanation generated via ${modelLabel}`
-      : 'Analyzed via MediWise Clinical Diagnostics Engine (Direct biomarker verification).',
+      : 'AI interpretation unavailable (valid Google Gemini API key not configured or authentication failed). Showing extracted document facts only.',
     overallHealthSummary: analysis?.overall_health_summary || 'Analysis pending or not available.',
     riskAssessment: analysis?.risk_assessment || 'Low Risk',
     biomarkers,
@@ -109,7 +170,8 @@ function formatReportResult(report, analysis = null, member = null) {
     actionableFollowUps,
     medicalDisclaimer: analysis?.educational_disclaimer || 'MediWise is an AI assistant and does not provide formal medical diagnosis.',
     geminiModelUsed: modelLabel,
-    extracted_text_preview: report.extracted_text ? report.extracted_text.slice(0, 600) : ''
+    extractedText: report.extracted_text || '',
+    extracted_text_preview: report.extracted_text || ''
   };
 }
 
@@ -122,6 +184,26 @@ async function uploadReport(req, res, next) {
   try {
     if (!req.file) {
       return res.status(400).json({ success: false, message: 'No medical document was uploaded.' });
+    }
+
+    const fileBuffer = Buffer.isBuffer(req.file.buffer)
+      ? req.file.buffer
+      : (req.file.path && fs.existsSync(req.file.path) ? fs.readFileSync(req.file.path) : null);
+
+    if (!fileBuffer || fileBuffer.length === 0) {
+      return res.status(400).json({ success: false, message: 'Uploaded medical document is empty.' });
+    }
+
+    try {
+      storageService.validateUploadInput({
+        originalName: req.file.originalname,
+        mimeType: req.file.mimetype,
+        sizeBytes: req.file.size || fileBuffer.length,
+        buffer: fileBuffer
+      });
+    } catch (validationErr) {
+      if (req.file.path && fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
+      return res.status(400).json({ success: false, message: validationErr.message });
     }
 
     const {
@@ -139,7 +221,7 @@ async function uploadReport(req, res, next) {
     if (member_id !== undefined || memberId !== undefined) {
       // Explicit member_id provided -> verify strict ownership
       if (!targetMemberId || isNaN(targetMemberId)) {
-        if (fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
+        if (req.file.path && fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
         return res.status(400).json({ success: false, message: 'A valid family member ID is required.' });
       }
 
@@ -149,7 +231,7 @@ async function uploadReport(req, res, next) {
       );
 
       if (memberRows.length === 0) {
-        if (fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
+        if (req.file.path && fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
         return res.status(404).json({ success: false, message: 'Family member profile not found or access denied.' });
       }
       member = memberRows[0];
@@ -159,7 +241,7 @@ async function uploadReport(req, res, next) {
     const rawConsent = user_consent !== undefined ? user_consent : userConsent;
     const consent = rawConsent === true || rawConsent === 'true' || rawConsent === '1' || rawConsent === 1;
     if (!consent) {
-      if (fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
+      if (req.file.path && fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
       return res.status(400).json({
         success: false,
         message: 'Patient consent is required before OCR and AI analysis of medical reports.'
@@ -169,7 +251,7 @@ async function uploadReport(req, res, next) {
     if (!member) {
       // No member_id specified -> resolve user's 'Self' or primary family profile, creating 'Self' if needed
       const [existingMembers] = await query(
-        "SELECT id, full_name, date_of_birth, gender FROM family_members WHERE user_id = ? ORDER BY (relationship = 'Self') DESC, id ASC LIMIT 1",
+        "SELECT id, full_name, date_of_birth, gender FROM family_members WHERE user_id = ? ORDER BY CASE WHEN relationship = 'Self' THEN 0 ELSE 1 END ASC, id ASC LIMIT 1",
         [req.user.id]
       );
       if (existingMembers.length > 0) {
@@ -190,34 +272,62 @@ async function uploadReport(req, res, next) {
       }
     }
 
+    // Store document privately in Vercel Blob (or local fallback in dev)
+    const stored = await storageService.uploadPrivateFile({
+      userId: req.user.id,
+      originalName: req.file.originalname,
+      mimeType: req.file.mimetype,
+      buffer: fileBuffer
+    });
+    if (req.file.path && fs.existsSync(req.file.path) && req.file.path !== stored.storagePath) {
+      try { fs.unlinkSync(req.file.path); } catch (_) {}
+    }
+
     const category = (report_type || reportType || 'Diagnostic Laboratory Report').trim();
 
     // 2. Insert initial report record
-    const [insertResult] = await query(
-      `INSERT INTO medical_reports (
-        user_id, member_id, file_name, file_path, file_type, 
-        file_size_bytes, report_type, ocr_status, ai_status, user_consent
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'processing', 'pending', ?)`,
-      [
-        req.user.id,
-        targetMemberId,
-        req.file.originalname,
-        req.file.path,
-        req.file.mimetype,
-        req.file.size,
-        category,
-        consent
-      ]
-    );
+    const insertSql = isPostgres()
+      ? `INSERT INTO medical_reports (
+          user_id, member_id, file_name, file_path, storage_provider, file_type, 
+          file_size_bytes, report_type, ocr_status, ai_status, user_consent
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'processing', 'pending', ?)`
+      : `INSERT INTO medical_reports (
+          user_id, member_id, file_name, file_path, file_type, 
+          file_size_bytes, report_type, ocr_status, ai_status, user_consent
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'processing', 'pending', ?)`;
 
+    const insertParams = isPostgres()
+      ? [
+          req.user.id,
+          targetMemberId,
+          req.file.originalname,
+          stored.storagePath,
+          stored.storageProvider,
+          req.file.mimetype,
+          req.file.size || fileBuffer.length,
+          category,
+          consent
+        ]
+      : [
+          req.user.id,
+          targetMemberId,
+          req.file.originalname,
+          stored.storagePath,
+          req.file.mimetype,
+          req.file.size || fileBuffer.length,
+          category,
+          consent
+        ];
+
+    const [insertResult] = await query(insertSql, insertParams);
     const reportId = insertResult.insertId;
 
-    // 3. Perform OCR Text Extraction
-    const customApiKey = req.headers['x-ai-api-key'] || req.body?.ai_api_key || null;
-    const ocrResult = await ocrService.extractText(req.file.path, req.file.mimetype);
+    // 3. Perform In-Memory OCR Text Extraction (no ephemeral disk requirement)
+    const ocrResult = await ocrService.extractTextFromBuffer(fileBuffer, req.file.mimetype, req.file.originalname);
     const extractedText = ocrResult.text || '';
     const hasUsableOcrText = ocrResult.success && extractedText.trim().length >= 8;
-    const canUseGeminiVision = geminiService.canUseMultimodal(customApiKey);
+    const isTooTinyImage = req.file.mimetype?.startsWith('image/') && fileBuffer.length < 512;
+    const canUseGeminiVision = geminiService.canUseMultimodal() && !isTooTinyImage;
     const ocrStatus = hasUsableOcrText ? 'completed' : (canUseGeminiVision ? 'completed' : 'failed');
 
     await query(
@@ -229,11 +339,11 @@ async function uploadReport(req, res, next) {
       await query("UPDATE medical_reports SET ai_status = 'failed' WHERE id = ?", [reportId]);
       return res.status(422).json({
         success: false,
-        message: ocrResult.error || 'Unable to read this report. Please upload a clearer document or configure GEMINI_API_KEY for direct vision analysis.'
+        message: ocrResult.error || 'Unable to read this report. Please upload a clearer PDF, JPG, JPEG, or PNG document.'
       });
     }
 
-    // 4. Perform Universal AI Analysis (Gemini Vision/Text or Groq fallback)
+    // 4. Perform Universal AI Analysis (Gemini Vision/Text or clinical fallback)
     const patientAge = member.date_of_birth 
       ? Math.floor((new Date() - new Date(member.date_of_birth)) / (365.25 * 24 * 60 * 60 * 1000)) 
       : null;
@@ -242,41 +352,28 @@ async function uploadReport(req, res, next) {
       patientAge,
       gender: member.gender,
       reportType: category,
-      filePath: req.file.path,
-      mimeType: req.file.mimetype,
-      apiKey: customApiKey
+      fileBuffer,
+      mimeType: req.file.mimetype
     });
 
-    // 5. Persist AI Analysis in MySQL
-    await query(
-      `INSERT INTO report_analyses (
-        report_id, overall_health_summary, risk_assessment, extracted_biomarkers,
-        nutritional_deficiencies, recommended_specialist, suggested_doctor_questions,
-        actionable_next_steps, educational_disclaimer, gemini_model_used
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON DUPLICATE KEY UPDATE
-        overall_health_summary = VALUES(overall_health_summary),
-        risk_assessment = VALUES(risk_assessment),
-        extracted_biomarkers = VALUES(extracted_biomarkers),
-        nutritional_deficiencies = VALUES(nutritional_deficiencies),
-        recommended_specialist = VALUES(recommended_specialist),
-        suggested_doctor_questions = VALUES(suggested_doctor_questions),
-        actionable_next_steps = VALUES(actionable_next_steps),
-        educational_disclaimer = VALUES(educational_disclaimer),
-        gemini_model_used = VALUES(gemini_model_used)`,
-      [
-        reportId,
-        analysisOutput.overallHealthSummary,
-        analysisOutput.riskAssessment,
-        JSON.stringify(analysisOutput.biomarkers || []),
-        JSON.stringify(analysisOutput.nutritionalInsights || []),
-        analysisOutput.recommendedSpecialist,
-        JSON.stringify(analysisOutput.suggestedQuestionsForDoctor || []),
-        JSON.stringify(analysisOutput.actionableFollowUps || []),
-        analysisOutput.medicalDisclaimer,
-        analysisOutput.geminiModelUsed
-      ]
-    );
+    // If OCR found no readable text AND AI found zero findings from visual inspection, reject blank/unreadable upload honestly
+    if (!hasUsableOcrText && (!analysisOutput.biomarkers || analysisOutput.biomarkers.length === 0)) {
+      await query("UPDATE medical_reports SET ocr_status = 'failed', ai_status = 'failed' WHERE id = ?", [reportId]);
+      return res.status(422).json({
+        success: false,
+        message: 'Unable to read this report. Please upload a clearer PDF, JPG, JPEG, or PNG document.'
+      });
+    }
+
+    if (analysisOutput.reportType) {
+      await query('UPDATE medical_reports SET report_type = ? WHERE id = ?', [
+        String(analysisOutput.reportType).slice(0, 100),
+        reportId
+      ]);
+    }
+
+    // 5. Persist AI Analysis in Database
+    await upsertReportAnalysis(reportId, analysisOutput);
 
     await query(
       'UPDATE medical_reports SET ai_status = ? WHERE id = ?',
@@ -325,10 +422,18 @@ async function analyzeReport(req, res, next) {
 
     const report = reports[0];
     let text = report.extracted_text;
+    let fileBuffer = null;
 
-    // If text was never extracted, try extracting now
-    if (!text && fs.existsSync(report.file_path)) {
-      const ocrRes = await ocrService.extractText(report.file_path, report.file_type);
+    try {
+      const downloaded = await storageService.getPrivateFileBuffer(report.file_path, report.storage_provider || null);
+      if (downloaded?.buffer) {
+        fileBuffer = downloaded.buffer;
+      }
+    } catch (_) {}
+
+    // If text was never extracted, try extracting now from stored buffer
+    if (!text && fileBuffer) {
+      const ocrRes = await ocrService.extractTextFromBuffer(fileBuffer, report.file_type, report.file_name);
       text = ocrRes.text;
       await query('UPDATE medical_reports SET extracted_text = ?, ocr_status = ? WHERE id = ?', [
         text, ocrRes.success ? 'completed' : 'failed', reportId
@@ -339,46 +444,23 @@ async function analyzeReport(req, res, next) {
       ? Math.floor((new Date() - new Date(report.date_of_birth)) / (365.25 * 24 * 60 * 60 * 1000))
       : null;
 
-    const customApiKey = req.headers['x-ai-api-key'] || req.body?.ai_api_key || null;
     const analysisOutput = await geminiService.analyzeReport(text || '', {
       patientName: report.member_name,
       patientAge,
       gender: report.gender,
       reportType: report.report_type,
-      filePath: report.file_path,
-      mimeType: report.file_type,
-      apiKey: customApiKey
+      fileBuffer,
+      mimeType: report.file_type
     });
 
-    await query(
-      `INSERT INTO report_analyses (
-        report_id, overall_health_summary, risk_assessment, extracted_biomarkers,
-        nutritional_deficiencies, recommended_specialist, suggested_doctor_questions,
-        actionable_next_steps, educational_disclaimer, gemini_model_used
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON DUPLICATE KEY UPDATE
-        overall_health_summary = VALUES(overall_health_summary),
-        risk_assessment = VALUES(risk_assessment),
-        extracted_biomarkers = VALUES(extracted_biomarkers),
-        nutritional_deficiencies = VALUES(nutritional_deficiencies),
-        recommended_specialist = VALUES(recommended_specialist),
-        suggested_doctor_questions = VALUES(suggested_doctor_questions),
-        actionable_next_steps = VALUES(actionable_next_steps),
-        educational_disclaimer = VALUES(educational_disclaimer),
-        gemini_model_used = VALUES(gemini_model_used)`,
-      [
-        reportId,
-        analysisOutput.overallHealthSummary,
-        analysisOutput.riskAssessment,
-        JSON.stringify(analysisOutput.biomarkers || []),
-        JSON.stringify(analysisOutput.nutritionalInsights || []),
-        analysisOutput.recommendedSpecialist,
-        JSON.stringify(analysisOutput.suggestedQuestionsForDoctor || []),
-        JSON.stringify(analysisOutput.actionableFollowUps || []),
-        analysisOutput.medicalDisclaimer,
-        analysisOutput.geminiModelUsed
-      ]
-    );
+    if (analysisOutput.reportType) {
+      await query('UPDATE medical_reports SET report_type = ? WHERE id = ?', [
+        String(analysisOutput.reportType).slice(0, 100),
+        reportId
+      ]);
+    }
+
+    await upsertReportAnalysis(reportId, analysisOutput);
 
     const nextAiStatus = analysisOutput.aiAvailable ? 'completed' : 'failed';
     await query('UPDATE medical_reports SET ai_status = ? WHERE id = ?', [nextAiStatus, reportId]);
@@ -506,8 +588,11 @@ async function downloadReportFile(req, res, next) {
       return res.status(400).json({ success: false, message: 'Invalid report ID.' });
     }
 
+    const selectCols = isPostgres()
+      ? 'id, file_name, file_path, file_type, storage_provider'
+      : 'id, file_name, file_path, file_type';
     const [reports] = await query(
-      'SELECT id, file_name, file_path FROM medical_reports WHERE id = ? AND user_id = ?',
+      `SELECT ${selectCols} FROM medical_reports WHERE id = ? AND user_id = ?`,
       [reportId, req.user.id]
     );
 
@@ -516,11 +601,15 @@ async function downloadReportFile(req, res, next) {
     }
 
     const report = reports[0];
-    if (!fs.existsSync(report.file_path)) {
+    const downloaded = await storageService.getPrivateFileBuffer(report.file_path, report.storage_provider || null);
+    if (!downloaded || !downloaded.buffer) {
       return res.status(404).json({ success: false, message: 'Report file is missing from private storage.' });
     }
 
-    res.download(report.file_path, report.file_name);
+    const safeFileName = String(report.file_name || 'medical-report').replace(/["\r\n]/g, '_');
+    res.setHeader('Content-Type', report.file_type || downloaded.contentType || 'application/octet-stream');
+    res.setHeader('Content-Disposition', `attachment; filename="${safeFileName}"`);
+    res.status(200).send(downloaded.buffer);
   } catch (error) {
     next(error);
   }
@@ -538,8 +627,11 @@ async function deleteReport(req, res, next) {
       return res.status(400).json({ success: false, message: 'Invalid report ID.' });
     }
 
+    const selectCols = isPostgres()
+      ? 'id, file_path, storage_provider'
+      : 'id, file_path';
     const [reports] = await query(
-      'SELECT id, file_path FROM medical_reports WHERE id = ? AND user_id = ?',
+      `SELECT ${selectCols} FROM medical_reports WHERE id = ? AND user_id = ?`,
       [reportId, req.user.id]
     );
 
@@ -547,14 +639,7 @@ async function deleteReport(req, res, next) {
       return res.status(404).json({ success: false, message: 'Medical report not found or access denied.' });
     }
 
-    const filePath = reports[0].file_path;
-    if (filePath && fs.existsSync(filePath)) {
-      try {
-        fs.unlinkSync(filePath);
-      } catch (e) {
-        console.warn(`Could not unlink file ${filePath}:`, e.message);
-      }
-    }
+    await storageService.deletePrivateFile(reports[0].file_path, reports[0].storage_provider || null);
 
     await query('DELETE FROM medical_reports WHERE id = ? AND user_id = ?', [reportId, req.user.id]);
 

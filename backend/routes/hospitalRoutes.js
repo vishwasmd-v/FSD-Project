@@ -9,6 +9,7 @@ const router = express.Router();
 const {
   getHospitals,
   getRecommendations,
+  searchHospitals,
   getHospitalById,
   getCitiesAndLocalities,
   getSpecialties,
@@ -17,8 +18,9 @@ const {
 } = require('../controllers/hospitalController');
 const { protect, authorize } = require('../middleware/authMiddleware');
 
-// Public Directory & Recommendations (Must be placed before /:id)
+// Public Directory, Search & Recommendations (Must be placed before /:id)
 router.get('/', getHospitals);
+router.get('/search', searchHospitals);
 router.get('/recommendations', getRecommendations);
 router.get('/directory/cities', getCitiesAndLocalities);
 router.get('/directory/specialties', getSpecialties);

@@ -1,0 +1,12 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "fluid": true,
+  "schedules": {
+    "appointment-sms-reminders": {
+      "schedule": "*/15 * * * *",
+      "timezone": "Asia/Kolkata",
+      "path": "/api/cron/reminders",
+      "requestMethod": "GET"
+    }
+  }
+}

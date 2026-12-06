@@ -23,16 +23,11 @@ try {
 
 class OCRService {
   /**
-   * Validates magic bytes of uploaded PDF or image files to reject corrupted/disguised payloads
+   * Validates magic bytes of uploaded PDF or image buffer to reject corrupted/disguised payloads
    */
-  validateSignature(filePath, ext) {
+  validateBufferSignature(buffer, ext) {
     try {
-      const fd = fs.openSync(filePath, 'r');
-      const buffer = Buffer.alloc(12);
-      const bytesRead = fs.readSync(fd, buffer, 0, 12, 0);
-      fs.closeSync(fd);
-
-      if (bytesRead < 4) return false;
+      if (!Buffer.isBuffer(buffer) || buffer.length < 4) return false;
 
       if (ext === '.pdf') {
         return buffer.toString('ascii', 0, 4) === '%PDF';
@@ -44,7 +39,7 @@ class OCRService {
         return buffer[0] === 0xFF && buffer[1] === 0xD8 && buffer[2] === 0xFF;
       }
       if (ext === '.webp') {
-        return buffer.toString('ascii', 0, 4) === 'RIFF' && buffer.toString('ascii', 8, 12) === 'WEBP';
+        return buffer.length >= 12 && buffer.toString('ascii', 0, 4) === 'RIFF' && buffer.toString('ascii', 8, 12) === 'WEBP';
       }
       return true;
     } catch (_) {
@@ -53,27 +48,39 @@ class OCRService {
   }
 
   /**
-   * Extracts text from uploaded medical file based on MIME type or extension
-   * @param {string} filePath - Absolute path to uploaded document
-   * @param {string} mimeType - Document MIME type
-   * @returns {Promise<{ success: boolean, text: string, method: string, pages?: number, error?: string }>}
+   * Validates magic bytes of uploaded PDF or image files on disk
    */
-  async extractText(filePath, mimeType = '') {
-    if (!fs.existsSync(filePath)) {
+  validateSignature(filePath, ext) {
+    try {
+      const fd = fs.openSync(filePath, 'r');
+      const buffer = Buffer.alloc(12);
+      fs.readSync(fd, buffer, 0, 12, 0);
+      fs.closeSync(fd);
+      return this.validateBufferSignature(buffer, ext);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /**
+   * Extracts text directly from an in-memory Buffer (serverless-compatible, no disk I/O)
+   */
+  async extractTextFromBuffer(fileBuffer, mimeType = '', fileName = 'document') {
+    if (!Buffer.isBuffer(fileBuffer) || fileBuffer.length === 0) {
       return {
         success: false,
         text: '',
         method: 'none',
-        error: 'File does not exist on disk.'
+        error: 'Uploaded file buffer is empty.'
       };
     }
 
-    const ext = path.extname(filePath).toLowerCase();
+    const ext = path.extname(fileName || '').toLowerCase();
     const isPdf = mimeType === 'application/pdf' || ext === '.pdf';
     const isImage = mimeType.startsWith('image/') || ['.png', '.jpg', '.jpeg', '.webp'].includes(ext);
     const isText = mimeType.startsWith('text/') || ['.txt', '.md', '.csv', '.tsv'].includes(ext);
 
-    if ((isPdf || isImage) && !this.validateSignature(filePath, ext)) {
+    if ((isPdf || isImage) && !this.validateBufferSignature(fileBuffer, ext || (isPdf ? '.pdf' : '.png'))) {
       return {
         success: false,
         text: '',
@@ -85,17 +92,16 @@ class OCRService {
     try {
       let result;
       if (isText) {
-        const rawContent = fs.readFileSync(filePath, 'utf8');
         result = {
           success: true,
-          text: this.cleanText(rawContent),
+          text: this.cleanText(fileBuffer.toString('utf8')),
           pages: 1,
           method: 'direct-text'
         };
       } else if (isPdf) {
-        result = await this.extractFromPdf(filePath);
+        result = await this.extractFromPdfBuffer(fileBuffer);
       } else if (isImage) {
-        result = await this.extractFromImage(filePath);
+        result = await this.extractFromImageBuffer(fileBuffer);
       } else {
         return {
           success: false,
@@ -116,7 +122,7 @@ class OCRService {
 
       return result;
     } catch (err) {
-      console.error(`OCR Extraction Error [${path.basename(filePath)}]:`, err.message);
+      console.error(`OCR Buffer Extraction Error [${path.basename(fileName || 'buffer')}]:`, err.message);
       return {
         success: false,
         text: '',
@@ -127,41 +133,119 @@ class OCRService {
   }
 
   /**
-   * Extracts text from digital PDF reports using PDFParse
+   * Extracts text from uploaded medical file on local disk
+   * @param {string} filePath - Absolute path to uploaded document
+   * @param {string} mimeType - Document MIME type
+   * @returns {Promise<{ success: boolean, text: string, method: string, pages?: number, error?: string }>}
    */
-  async extractFromPdf(filePath) {
+  async extractText(filePath, mimeType = '') {
+    if (!fs.existsSync(filePath)) {
+      return {
+        success: false,
+        text: '',
+        method: 'none',
+        error: 'File does not exist on disk.'
+      };
+    }
     const fileBuffer = fs.readFileSync(filePath);
+    return this.extractTextFromBuffer(fileBuffer, mimeType, filePath);
+  }
 
+  /**
+   * Removes pdf-parse pagination boilerplates like "-- 1 of 1 --" when checking for real text
+   */
+  stripPdfPageMarkers(rawText) {
+    if (!rawText) return '';
+    return rawText
+      .replace(/^--\s*\d+\s+of\s+\d+\s*--$/gim, '')
+      .trim();
+  }
+
+  /**
+   * Extracts text from digital or scanned PDF buffer using PDFParse + Tesseract OCR fallback
+   */
+  async extractFromPdfBuffer(fileBuffer) {
     if (typeof PDFParse === 'function') {
+      let parser = null;
       try {
-        // Class-based instance API (pdf-parse v2+)
-        const parser = new PDFParse({ data: fileBuffer });
+        parser = new PDFParse({ data: fileBuffer });
         const result = await parser.getText();
-        const extracted = typeof result === 'object' && result.text ? result.text : String(result || '');
+        const rawExtracted = typeof result === 'object' && result.text ? result.text : String(result || '');
         const pages = typeof result === 'object' && result.total ? result.total : 1;
+        const cleanedText = this.cleanText(this.stripPdfPageMarkers(rawExtracted));
 
-        if (parser.destroy) {
-          try { await parser.destroy(); } catch (_) {}
-        }
-
-        return {
-          success: true,
-          text: this.cleanText(extracted),
-          pages,
-          method: 'pdf-parser'
-        };
-      } catch (classErr) {
-        // If functional call fallback is possible
-        try {
-          const res = await PDFParse(fileBuffer);
+        if (cleanedText.length >= 25) {
           return {
             success: true,
-            text: this.cleanText(res.text || ''),
+            text: cleanedText,
+            pages,
+            method: 'pdf-parser'
+          };
+        }
+
+        // Scanned / image-only PDF: render pages to PNG and run Tesseract OCR across pages
+        const pageChunks = [];
+        try {
+          const maxScanPages = Math.min(pages || 1, 10);
+          const pageList = Array.from({ length: maxScanPages }, (_, idx) => idx + 1);
+          const shot = await parser.getScreenshot({ scale: 2, partial: pageList });
+          if (shot && Array.isArray(shot.pages)) {
+            for (const pg of shot.pages) {
+              if (pg && pg.data) {
+                const imgRes = await this.extractFromImageBuffer(Buffer.from(pg.data));
+                if (imgRes.text && imgRes.text.trim().length > 0) {
+                  pageChunks.push(`[Page ${pg.pageNumber || pageChunks.length + 1}]\n${imgRes.text.trim()}`);
+                }
+              }
+            }
+          }
+        } catch (scanErr) {
+          console.warn('Scanned PDF screenshot OCR warning:', scanErr.message);
+        }
+
+        if (pageChunks.length === 0) {
+          try {
+            const embedded = await parser.getImage({ imageThreshold: 0 });
+            if (embedded && Array.isArray(embedded.pages)) {
+              for (const pg of embedded.pages) {
+                for (const img of pg.images || []) {
+                  if (img && img.data) {
+                    const imgRes = await this.extractFromImageBuffer(Buffer.from(img.data));
+                    if (imgRes.text && imgRes.text.trim().length > 0) {
+                      pageChunks.push(`[Page ${pg.pageNumber || pageChunks.length + 1}]\n${imgRes.text.trim()}`);
+                    }
+                  }
+                }
+              }
+            }
+          } catch (embErr) {
+            console.warn('Scanned PDF embedded-image OCR warning:', embErr.message);
+          }
+        }
+
+        const scannedText = this.cleanText(pageChunks.join('\n\n'));
+        return {
+          success: scannedText.length >= 8,
+          text: scannedText || cleanedText,
+          pages,
+          method: scannedText.length >= 8 ? 'pdf-scanned-ocr' : 'pdf-parser'
+        };
+      } catch (classErr) {
+        try {
+          const res = await PDFParse(fileBuffer);
+          const cleaned = this.cleanText(this.stripPdfPageMarkers(res.text || ''));
+          return {
+            success: cleaned.length >= 8,
+            text: cleaned,
             pages: res.numpages || 1,
             method: 'pdf-parser-functional'
           };
         } catch (funcErr) {
           throw new Error(`PDF parse failed: ${classErr.message}`);
+        }
+      } finally {
+        if (parser && parser.destroy) {
+          try { await parser.destroy(); } catch (_) {}
         }
       }
     }
@@ -169,11 +253,16 @@ class OCRService {
     throw new Error('PDFParse engine is not available');
   }
 
+  async extractFromPdf(filePath) {
+    const fileBuffer = fs.readFileSync(filePath);
+    return this.extractFromPdfBuffer(fileBuffer);
+  }
+
   /**
-   * Performs optical character recognition on scanned images using Tesseract
+   * Performs optical character recognition on scanned images from Buffer using Tesseract
    */
-  async extractFromImage(filePath) {
-    const result = await Tesseract.recognize(filePath, 'eng', {
+  async extractFromImageBuffer(input) {
+    const result = await Tesseract.recognize(input, 'eng', {
       logger: () => {} // Suppress verbose progress logs in production
     });
 
@@ -185,6 +274,10 @@ class OCRService {
       pages: 1,
       method: 'tesseract-ocr'
     };
+  }
+
+  async extractFromImage(filePath) {
+    return this.extractFromImageBuffer(filePath);
   }
 
   /**

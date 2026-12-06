@@ -6,7 +6,7 @@
 
 const express = require('express');
 const router = express.Router();
-const { register, login, logout, getMe, updateProfile } = require('../controllers/authController');
+const { register, login, logout, getMe, updateProfile, verifyMobile } = require('../controllers/authController');
 const { protect } = require('../middleware/authMiddleware');
 const { validateRegister, validateLogin } = require('../middleware/validationMiddleware');
 const { authLimiter } = require('../middleware/rateLimiter');
@@ -19,5 +19,6 @@ router.post('/logout', logout);
 // Protected User Endpoints (JWT required)
 router.get('/me', protect, getMe);
 router.put('/profile', protect, updateProfile);
+router.post('/verify-mobile', protect, verifyMobile);
 
 module.exports = router;

@@ -19,17 +19,8 @@ if (!fs.existsSync(uploadDir)) {
   fs.mkdirSync(uploadDir, { recursive: true });
 }
 
-// Storage engine configuration
-const storage = multer.diskStorage({
-  destination: function (req, file, cb) {
-    cb(null, uploadDir);
-  },
-  filename: function (req, file, cb) {
-    const uniqueSuffix = `${Date.now()}-${Math.round(Math.random() * 1E9)}`;
-    const sanitizedExt = path.extname(file.originalname).toLowerCase();
-    cb(null, `medreport-${uniqueSuffix}${sanitizedExt}`);
-  }
-});
+// Use memory storage so files can be processed in-memory and uploaded securely to private Vercel Blob
+const storage = multer.memoryStorage();
 
 // Allowed file types: PDFs, image scans, and plain/markdown lab text files
 const ALLOWED_MIME_TYPES = [

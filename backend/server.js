@@ -15,6 +15,7 @@ require('dotenv').config({ path: path.resolve(__dirname, '.env') });
 const { testConnection } = require('./config/db');
 const { apiLimiter } = require('./middleware/rateLimiter');
 const { notFound, errorHandler } = require('./middleware/errorMiddleware');
+const reminderScheduler = require('./services/reminderScheduler');
 
 // Route Imports
 const authRoutes = require('./routes/authRoutes');
@@ -53,7 +54,7 @@ app.use(cors({
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'x-ai-api-key']
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With']
 }));
 
 // Body Parsing Middleware
@@ -104,6 +105,7 @@ if (require.main === module) {
 
     app.listen(PORT, () => {
       console.log(`🚀 MediWise Express Backend running on port ${PORT} [${process.env.NODE_ENV || 'development'}]`);
+      reminderScheduler.startScheduler();
     });
   });
 }

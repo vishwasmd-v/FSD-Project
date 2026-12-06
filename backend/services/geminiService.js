@@ -14,6 +14,20 @@
  */
 
 const fs = require('fs');
+const path = require('path');
+try {
+  const dotenv = require('dotenv');
+  const candidates = [
+    path.resolve(process.cwd(), '.env.local'),
+    path.resolve(process.cwd(), '.env'),
+    path.resolve(process.cwd(), 'backend/.env'),
+    path.resolve(__dirname, '../../.env.local'),
+    path.resolve(__dirname, '../.env'),
+  ];
+  for (const envPath of candidates) {
+    if (fs.existsSync(envPath)) dotenv.config({ path: envPath, quiet: true });
+  }
+} catch (_) {}
 const { GoogleGenAI } = require('@google/genai');
 
 const MANDATORY_DISCLAIMER = 
@@ -42,7 +56,7 @@ class GeminiService {
     this.isGroq = Boolean(this.apiKey && this.apiKey.startsWith('gsk_'));
     this.modelName = this.isGroq
       ? (process.env.GROQ_MODEL || 'openai/gpt-oss-120b')
-      : (process.env.GEMINI_MODEL || 'gemini-2.5-flash');
+      : (process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite');
     this.aiClient = null;
 
     if (this.hasGoogleGeminiKey()) {
@@ -114,10 +128,10 @@ STRICT MEDICAL SAFETY & ACCURACY RULES (MANDATORY):
 4. NEVER assume deficiencies (Vitamin D, B12, Iron, etc.) unless explicitly evidenced in the report. If none are evidenced, return "nutritionalInsights": [].
 5. NEVER issue a formal diagnosis or prescribe medication dosages. Use clear, empathetic educational language.
 
-OUTPUT FORMAT REQUIREMENTS:
+  OUTPUT FORMAT REQUIREMENTS:
 Output ONLY valid JSON conforming strictly to this structure:
 {
-  "reportType": "Specific medical report title detected (e.g., 'Complete Blood Count & Vitamin Panel', 'Brain MRI Report', 'Lipid Profile', 'Discharge Summary')",
+  "reportType": "Classify STRICTLY using one of these canonical types: 'Blood Test' (use for any CBC, glucose, lipid, thyroid, liver, kidney, urine, or vitamin lab panel), 'X-Ray', 'MRI', 'CT Scan', 'ECG', 'Ultrasound', 'Prescription', 'Discharge Summary', 'Psychological Evaluation', or 'Medical Report'",
   "overallHealthSummary": "2-4 clear sentences summarizing the key findings from this document in plain, patient-friendly language.",
   "riskAssessment": "Low Risk" | "Moderate Risk" | "High Risk Attention Needed",
   "biomarkers": [
@@ -162,13 +176,17 @@ Output ONLY valid JSON conforming strictly to this structure:
    */
   async analyzeReport(reportText, context = {}) {
     const hasFile = Boolean(
-      (context.filePath && fs.existsSync(context.filePath)) || context.base64Data
+      Buffer.isBuffer(context.fileBuffer) ||
+      (context.filePath && fs.existsSync(context.filePath)) ||
+      context.base64Data
     );
     const hasText = Boolean(reportText && reportText.trim().length > 0);
 
     if (!hasText && !hasFile) {
       return this.generateEmptyFallback(context);
     }
+
+    let failureReason = 'Google Gemini API key not configured (requires server-side AIza... key).';
 
     // 1. Prefer Google Gemini (supports BOTH text AND direct multimodal Vision on images/PDFs)
     const googleKey = this.getGoogleGeminiKey(context.apiKey);
@@ -179,6 +197,7 @@ Output ONLY valid JSON conforming strictly to this structure:
           : (this.aiClient || (this.aiClient = new GoogleGenAI({ apiKey: googleKey })));
         return await this.analyzeWithGemini(reportText, context, client);
       } catch (error) {
+        failureReason = `Gemini API error: ${error.message}`;
         console.warn(`Gemini API call failed: ${error.message}. Trying fallback engine.`);
       }
     }
@@ -189,13 +208,14 @@ Output ONLY valid JSON conforming strictly to this structure:
       try {
         return await this.analyzeWithGroq(reportText, context, groqKey);
       } catch (error) {
+        failureReason = `AI provider authentication/request failed (${error.message}).`;
         console.warn(`Groq API call failed: ${error.message}. Engaging clinical rule-based fallback parser.`);
-        return this.analyzeWithFallback(reportText, context, `AI error: ${error.message}`);
+        return this.analyzeWithFallback(reportText, context, failureReason);
       }
     }
 
-    // 3. Deterministic clinical fallback if no AI key succeeded
-    return this.analyzeWithFallback(reportText || '', context, 'Direct clinical extraction');
+    // 3. Honest deterministic clinical fallback when no AI key succeeded
+    return this.analyzeWithFallback(reportText || '', context, failureReason);
   }
 
   /**
@@ -259,6 +279,9 @@ Output ONLY valid JSON conforming strictly to this structure:
     const isMultimodalMime = MULTIMODAL_MIME_TYPES.includes(mimeType);
     let base64Data = context.base64Data || null;
 
+    if (!base64Data && isMultimodalMime && Buffer.isBuffer(context.fileBuffer)) {
+      base64Data = context.fileBuffer.toString('base64');
+    }
     if (!base64Data && isMultimodalMime && context.filePath && fs.existsSync(context.filePath)) {
       base64Data = fs.readFileSync(context.filePath).toString('base64');
     }
@@ -278,10 +301,13 @@ Output ONLY valid JSON conforming strictly to this structure:
         ]
       : prompt;
 
-    const configuredModel = process.env.GEMINI_MODEL && !process.env.GEMINI_MODEL.startsWith('openai/')
-      ? process.env.GEMINI_MODEL
-      : 'gemini-2.5-flash';
-    const candidateModels = Array.from(new Set([configuredModel, 'gemini-2.5-flash', 'gemini-2.0-flash']));
+    const envModel = (process.env.GEMINI_MODEL || '').trim();
+    const configuredModel = envModel && !envModel.startsWith('openai/')
+      ? envModel
+      : 'gemini-3.5-flash-lite';
+    const candidateModels = Array.from(
+      new Set([configuredModel, 'gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-2.5-flash'])
+    );
 
     let response = null;
     let modelUsed = configuredModel;
@@ -338,8 +364,11 @@ Output ONLY valid JSON conforming strictly to this structure:
 
     const CLINICAL_DICT = {
       'hemoglobin': { name: 'Hemoglobin (Hb)', category: 'Complete Blood Count', unit: 'g/dL', explanation: 'Protein in red blood cells that transports oxygen from lungs to body tissues.' },
+      'wbc count': { name: 'WBC Count (Leukocytes)', category: 'Complete Blood Count', unit: '10³/µL', explanation: 'White blood cells essential for fighting infections and immune function.' },
       'wbc': { name: 'WBC Count (Leukocytes)', category: 'Complete Blood Count', unit: '10³/µL', explanation: 'White blood cells essential for fighting infections and immune function.' },
+      'platelet count': { name: 'Platelet Count (Thrombocytes)', category: 'Complete Blood Count', unit: '10³/µL', explanation: 'Blood cell fragments that form clots to prevent and stop bleeding.' },
       'platelet': { name: 'Platelet Count (Thrombocytes)', category: 'Complete Blood Count', unit: '10³/µL', explanation: 'Blood cell fragments that form clots to prevent and stop bleeding.' },
+      'rbc count': { name: 'RBC Count (Erythrocytes)', category: 'Complete Blood Count', unit: '10⁶/µL', explanation: 'Red blood cells that carry oxygen throughout the circulatory system.' },
       'rbc': { name: 'RBC Count (Erythrocytes)', category: 'Complete Blood Count', unit: '10⁶/µL', explanation: 'Red blood cells that carry oxygen throughout the circulatory system.' },
       'hematocrit': { name: 'Hematocrit (PCV)', category: 'Complete Blood Count', unit: '%', explanation: 'Proportion of total blood volume occupied by red blood cells.' },
       'mcv': { name: 'Mean Corpuscular Volume (MCV)', category: 'Complete Blood Count', unit: 'fL', explanation: 'Average physical size and volume of your red blood cells.' },
@@ -370,7 +399,17 @@ Output ONLY valid JSON conforming strictly to this structure:
       'vitamin d3': { name: '25-Hydroxy Vitamin D3', category: 'Vitamins & Minerals', unit: 'ng/mL', explanation: 'Measures circulating Vitamin D essential for calcium absorption, bone strength, and immunity.' },
       'vitamin d': { name: '25-Hydroxy Vitamin D3', category: 'Vitamins & Minerals', unit: 'ng/mL', explanation: 'Measures circulating Vitamin D essential for calcium absorption, bone strength, and immunity.' },
       'vitamin b12': { name: 'Vitamin B12 (Cobalamin)', category: 'Vitamins & Minerals', unit: 'pg/mL', explanation: 'Water-soluble vitamin essential for red blood cell formation and neurological health.' },
-      'ferritin': { name: 'Serum Ferritin', category: 'Iron Profile', unit: 'ng/mL', explanation: 'Protein that stores iron inside body cells, reflecting total iron reserves.' }
+      'folate': { name: 'Serum Folate (Vitamin B9)', category: 'Vitamins & Minerals', unit: 'ng/mL', explanation: 'B-vitamin important for red blood cell production and nervous system support.' },
+      'magnesium': { name: 'Serum Magnesium', category: 'Vitamins & Minerals', unit: 'mg/dL', explanation: 'Essential mineral supporting nerve conduction, muscle relaxation, and sleep regulation.' },
+      'serum iron': { name: 'Serum Iron', category: 'Iron Profile', unit: 'µg/dL', explanation: 'Measures circulating iron available for red blood cell hemoglobin synthesis.' },
+      'ferritin': { name: 'Serum Ferritin', category: 'Iron Profile', unit: 'ng/mL', explanation: 'Protein that stores iron inside body cells, reflecting total iron reserves.' },
+      'serum cortisol': { name: 'Serum Cortisol (Morning)', category: 'Stress & Endocrine', unit: 'µg/dL', explanation: 'Primary stress hormone regulating metabolism, sleep-wake cycles, and stress response.' },
+      'cortisol': { name: 'Serum Cortisol (Morning)', category: 'Stress & Endocrine', unit: 'µg/dL', explanation: 'Primary stress hormone regulating metabolism, sleep-wake cycles, and stress response.' },
+      'phq-9': { name: 'PHQ-9 Depression Screening', category: 'Mental Health & Psychology', unit: 'pts', explanation: 'Standard 9-item questionnaire assessing frequency of low mood and depressive symptoms.' },
+      'phq9': { name: 'PHQ-9 Depression Screening', category: 'Mental Health & Psychology', unit: 'pts', explanation: 'Standard 9-item questionnaire assessing frequency of low mood and depressive symptoms.' },
+      'gad-7': { name: 'GAD-7 Anxiety Screening', category: 'Mental Health & Psychology', unit: 'pts', explanation: 'Standard 7-item clinical scale evaluating generalized anxiety symptoms.' },
+      'gad7': { name: 'GAD-7 Anxiety Screening', category: 'Mental Health & Psychology', unit: 'pts', explanation: 'Standard 7-item clinical scale evaluating generalized anxiety symptoms.' },
+      'perceived stress': { name: 'Perceived Stress Scale (PSS)', category: 'Mental Health & Psychology', unit: 'pts', explanation: 'Measures how unpredictable, uncontrollable, or overloaded daily life feels.' }
     };
 
     function parseRange(rawRange) {
@@ -506,10 +545,11 @@ Output ONLY valid JSON conforming strictly to this structure:
       }
     }
 
-    // 2. Process Key-Value lines
-    for (const [key, entry] of Object.entries(CLINICAL_DICT)) {
+    // 2. Process Key-Value lines (longest keys first so "wbc count" matches before "wbc")
+    const sortedDictEntries = Object.entries(CLINICAL_DICT).sort((a, b) => b[0].length - a[0].length);
+    for (const [key, entry] of sortedDictEntries) {
       if (!extractedBiomarkers.some(b => b.name === entry.name)) {
-        const regex = new RegExp(`(?:^|[\\s*-])(${key})[\\s*:]+([0-9]+\\.?[0-9]*)\\s*([a-zA-Z%µ/³⁶²\\-]+)?`, 'i');
+        const regex = new RegExp(`(?:^|[\\s*-])(${key})(?:\\s*\\([^)]*\\))?[\\s*:]+([0-9]+\\.?[0-9]*)\\s*([a-zA-Z%µ/³⁶²^0-9\\-]+)?`, 'i');
         for (const line of lines) {
           if (!line.startsWith('|')) {
             const cleanLine = line.replace(/\*+/g, '').trim();
@@ -539,9 +579,177 @@ Output ONLY valid JSON conforming strictly to this structure:
       }
     }
 
+    // 3. Classify document type accurately first so non-blood documents get tailored clinical extraction
+    const lowerAll = reportText.toLowerCase();
+    let detectedType = context.reportType;
+    if (!detectedType || detectedType === 'Medical Report' || detectedType === 'Diagnostic Laboratory Report') {
+      if (/\b(discharge\s+summary|date\s+of\s+admission|date\s+of\s+discharge|hospital\s+course)\b/i.test(lowerAll)) {
+        detectedType = 'Discharge Summary';
+      } else if (/\b(prescription|medications\s+advised|rx\b|\btab\b|\bcap\b|\bsyrup\b|twice\s+daily|once\s+daily)\b/i.test(lowerAll)) {
+        detectedType = 'Prescription';
+      } else if (/\b(mri|magnetic resonance)\b/i.test(lowerAll)) {
+        detectedType = 'MRI';
+      } else if (/\b(ct\s+scan|computed tomography|hrct|cect)\b/i.test(lowerAll)) {
+        detectedType = 'CT Scan';
+      } else if (/\b(x-ray|xray|radiograph|chest\s+pa|lateral\s+view)\b/i.test(lowerAll)) {
+        detectedType = 'X-Ray';
+      } else if (/\b(ultrasound|ultrasonography|usg|sonography|echocardiogram)\b/i.test(lowerAll)) {
+        detectedType = 'Ultrasound';
+      } else if (/\b(ecg|ekg|electrocardiogram|sinus rhythm|qrs|st-t)\b/i.test(lowerAll)) {
+        detectedType = 'ECG';
+      } else if (/\b(phq-?9|gad-?7|psychological|psychotherapy|counseling|cbt)\b/i.test(lowerAll)) {
+        detectedType = 'Psychological Evaluation';
+      } else if (extractedBiomarkers.length > 0) {
+        detectedType = 'Blood Test';
+      } else {
+        detectedType = 'Medical Report';
+      }
+    }
+
+    const isRadiology = ['X-Ray', 'MRI', 'CT Scan', 'Ultrasound'].includes(detectedType);
+    const isEcg = detectedType === 'ECG';
+    const isPrescription = detectedType === 'Prescription';
+    const isDischarge = detectedType === 'Discharge Summary';
+
+    // Extract structured clinical sections tailored to the detected document type
+    const QUALITATIVE_SECTIONS = [
+      {
+        pattern: /^[-*]?\s*(?:presenting\s+symptoms|reported\s+symptoms|symptoms|chief\s+complaints)\s*[:\-]\s*(.+)$/i,
+        name: 'Reported Symptoms',
+        category: 'Clinical Presentation',
+        normalRange: 'Patient Reported',
+        explanation: 'Documented symptoms noted on the clinical form.',
+        clinicalSignificance: 'Review symptom progression and triggers with your clinician.'
+      },
+      {
+        pattern: /^[-*]?\s*(?:recommended\s+therap(?:y|ies)|psychological\s+therap(?:y|ies)|psychotherapy|therapy\s+plan|cbt\s+plan|counseling\s+plan)\s*[:\-]\s*(.+)$/i,
+        name: 'Psychological Therapy Plan',
+        category: 'Psychological Therapy & Care',
+        normalRange: 'Therapeutic Plan',
+        explanation: 'Structured counseling or therapy plan stated in your report.',
+        clinicalSignificance: 'Review therapy schedule and progress milestones with your clinician.'
+      },
+      {
+        pattern: /^[-*]?\s*(?:findings|clinical\s+findings|observations)\s*[:\-]\s*(.+)$/i,
+        name: isRadiology ? `${detectedType} Findings` : isEcg ? 'ECG Waveforms / Findings' : 'Key Findings',
+        category: isRadiology ? 'Radiology & Imaging' : isEcg ? 'Cardiac Diagnostics' : 'Clinical Findings',
+        normalRange: 'Qualitative Finding',
+        explanation: 'Direct observation transcribed verbatim from your diagnostic report.',
+        clinicalSignificance: 'Discuss these findings alongside physical examination with your doctor.'
+      },
+      {
+        pattern: /^[-*]?\s*(?:impression|conclusion|clinical\s+impression|psychological\s+assessment|mental\s+health\s+impression)\s*[:\-]\s*(.+)$/i,
+        name: isRadiology ? `${detectedType} Impression` : isEcg ? 'ECG Impression' : 'Clinical Impression',
+        category: isRadiology ? 'Radiology & Imaging' : isEcg ? 'Cardiac Diagnostics' : (detectedType === 'Psychological Evaluation' ? 'Mental Health & Psychology' : 'Clinical Assessment'),
+        normalRange: 'Qualitative Finding',
+        explanation: 'Summary impression explicitly stated in the source document.',
+        clinicalSignificance: 'Use this printed impression to guide follow-up specialist consultation.'
+      },
+      {
+        pattern: /^[-*]?\s*(?:final\s+diagnosis|diagnosis|primary\s+diagnosis)\s*[:\-]\s*(.+)$/i,
+        name: 'Documented Diagnosis',
+        category: isPrescription ? 'Prescription Details' : isDischarge ? 'Discharge Record' : 'Clinical Assessment',
+        normalRange: 'Stated Diagnosis',
+        explanation: 'Diagnosis explicitly recorded by the attending clinician in the report.',
+        clinicalSignificance: 'Clarify ongoing management and follow-up goals with your clinician.'
+      },
+      {
+        pattern: /^[-*]?\s*(?:hospital\s+course|clinical\s+course|treatment\s+given|procedure)\s*[:\-]\s*(.+)$/i,
+        name: 'Hospital / Treatment Course',
+        category: 'Discharge Record',
+        normalRange: 'Clinical Record',
+        explanation: 'Summary of care provided during hospitalization as written in the discharge summary.',
+        clinicalSignificance: 'Retain this record for post-discharge outpatient review.'
+      }
+    ];
+
+    // Capture ECG quantitative waveform lines (Rate, PR, QRS, QTc) if present
+    if (isEcg) {
+      const ecgMetrics = [
+        { rx: /\bventricular\s*rate\s*[:\-]\s*([0-9]+\s*bpm)/i, name: 'Ventricular Rate', exp: 'Heart beats per minute recorded on ECG.' },
+        { rx: /\bpr\s*interval\s*[:\-]\s*([0-9]+\s*ms)/i, name: 'PR Interval', exp: 'Conduction time between atria and ventricles.' },
+        { rx: /\bqrs\s*duration\s*[:\-]\s*([0-9]+\s*ms)/i, name: 'QRS Duration', exp: 'Duration of ventricular depolarization.' },
+        { rx: /\bqtc\s*[:\-]\s*([0-9]+\s*ms)/i, name: 'QTc Interval', exp: 'Heart-rate corrected ventricular repolarization interval.' }
+      ];
+      for (const em of ecgMetrics) {
+        const m = reportText.match(em.rx);
+        if (m && m[1] && !extractedBiomarkers.some(b => b.name === em.name)) {
+          extractedBiomarkers.push({
+            name: em.name,
+            category: 'Cardiac Diagnostics',
+            value: m[1].trim(),
+            unit: '',
+            normalRange: 'Qualitative / ECG Metric',
+            status: 'Not Determined',
+            explanation: em.exp,
+            clinicalSignificance: 'Interpreted together with ECG waveform impression by a physician.'
+          });
+        }
+      }
+    }
+
+    // Capture numbered or bulleted prescribed medicines on prescriptions
+    if (isPrescription || isDischarge) {
+      lines.forEach((line, idx) => {
+        const cleanLine = line.replace(/\*+/g, '').trim();
+        const rxLineMatch = cleanLine.match(/^(?:\d+[.)]\s*|-?\s*(?:Tab\.?|Cap\.?|Syrup|Inj\.?|Drops|Spray)\b)(.+)$/i);
+        if (rxLineMatch || /\b(?:mg|mcg|ml|tablet|capsule|spray|twice daily|once daily)\b/i.test(cleanLine)) {
+          if (!/^(?:patient|date|age|dr\.?|diagnosis|follow-up|medications\s+advised)\b/i.test(cleanLine)) {
+            extractedBiomarkers.push({
+              name: `Medication Item ${extractedBiomarkers.filter(b => b.category === 'Prescribed Medications').length + 1}`,
+              category: 'Prescribed Medications',
+              value: cleanLine.replace(/^\d+[.)]\s*/, ''),
+              unit: '',
+              normalRange: 'As Prescribed',
+              status: 'Not Determined',
+              explanation: 'Medication entry extracted verbatim from your prescription.',
+              clinicalSignificance: 'Verify exact dose, frequency, and duration with your prescribing doctor or pharmacist.'
+            });
+          }
+        }
+      });
+    }
+
+    for (const line of lines) {
+      const cleanLine = line.replace(/\*+/g, '').trim();
+      for (const sec of QUALITATIVE_SECTIONS) {
+        const m = cleanLine.match(sec.pattern);
+        if (m && m[1] && !extractedBiomarkers.some(b => b.name === sec.name)) {
+          const valStr = m[1].trim();
+          const abnormalPattern = /\b(fracture|bulge|stenosis|effusion|mass|lesion|consolidation|fatty|enlarged|hepatomegaly|abnormal|elevated)\b/i;
+          const clauses = valStr.split(/[.;]+/).map((s) => s.trim()).filter(Boolean);
+          const hasAbnormalImaging = clauses.some(
+            (clause) => abnormalPattern.test(clause) && !/\b(?:no|without|negative\s+for|unremarkable|clear|absent)\b/i.test(clause)
+          );
+          const isNormalClause = /\b(normal\s+sinus\s+rhythm|unremarkable|no\s+acute)\b/i.test(valStr) && !hasAbnormalImaging;
+          extractedBiomarkers.push({
+            name: sec.name,
+            category: sec.category,
+            value: valStr,
+            unit: '',
+            normalRange: sec.normalRange,
+            status: hasAbnormalImaging ? 'High' : (isNormalClause ? 'Normal' : 'Not Determined'),
+            explanation: sec.explanation,
+            clinicalSignificance: sec.clinicalSignificance
+          });
+        }
+      }
+    }
+
+    // Extract explicit recommendations / discharge advice / follow-up lines directly from the source report
+    const extractedFollowUps = [];
+    for (const line of lines) {
+      const cleanLine = line.replace(/\*+/g, '').trim();
+      const recMatch = cleanLine.match(/^(?:recommendation|recommendations|discharge\s+advice|advice|follow-up|comments)\s*[:\-]\s*(.+)$/i);
+      if (recMatch && recMatch[1]) {
+        extractedFollowUps.push(recMatch[1].trim());
+      }
+    }
+
     const normalCount = extractedBiomarkers.filter(b => b.status === 'Normal').length;
     const abnormalCount = extractedBiomarkers.filter(b => b.status === 'Low' || b.status === 'High' || b.status === 'Critical').length;
     const hasCritical = extractedBiomarkers.some(b => b.status === 'Critical');
+    const hasPsychContext = detectedType === 'Psychological Evaluation';
 
     let riskAssessment = 'Low Risk';
     if (hasCritical || abnormalCount >= 3) {
@@ -550,31 +758,54 @@ Output ONLY valid JSON conforming strictly to this structure:
       riskAssessment = 'Moderate Risk';
     }
 
+    let recommendedSpecialist = 'General Physician';
+    if (hasPsychContext) {
+      recommendedSpecialist = 'Clinical Psychologist / Psychiatrist';
+    } else if (detectedType === 'X-Ray' || detectedType === 'MRI') {
+      recommendedSpecialist = 'Orthopedic / Spine Specialist';
+    } else if (detectedType === 'ECG') {
+      recommendedSpecialist = 'Cardiologist';
+    } else if (detectedType === 'Ultrasound' && /liver|gallbladder|hepatomegaly/i.test(reportText)) {
+      recommendedSpecialist = 'Gastroenterologist / General Physician';
+    } else if (hasCritical) {
+      recommendedSpecialist = 'Endocrinologist / General Physician';
+    }
+
+    const suggestedQuestionsForDoctor = hasPsychContext
+      ? [
+          'How do my physical lab markers interact with my mood, stress, and sleep symptoms?',
+          'Which structured psychological therapy schedule is best suited for my goals?',
+          'How often should we re-evaluate my screening scores to track therapy progress?'
+        ]
+      : [
+          `Could you walk me through these ${detectedType} findings alongside my symptoms and medical history?`,
+          'Are any follow-up tests, imaging views, or specialist reviews recommended based on this report?'
+        ];
+
     const overallHealthSummary = extractedBiomarkers.length > 0
-      ? `MediWise Clinical Diagnostics Engine identified ${extractedBiomarkers.length} biomarker parameter(s) from your laboratory document. ${abnormalCount > 0 ? `${abnormalCount} parameter(s) are outside the stated reference intervals.` : 'All extracted parameters are within their stated reference intervals.'}`
-      : `Unable to detect structured numeric biomarker values from this document scan. Please ensure the uploaded file has sharp, high-contrast text, or use the "Paste Lab Report Text" tab to paste your lab report text directly.`;
+      ? `Extracted ${extractedBiomarkers.length} clinical item(s) from this ${detectedType} report. ${abnormalCount > 0 ? `${abnormalCount} finding(s) warrant clinician review based on stated ranges or clinical observations.` : 'Review the extracted report text and structured details below with your physician.'}`
+      : `OCR extracted ${reportText.trim().length} characters from this ${detectedType} document, but AI interpretation is unavailable right now and no standard structured fields matched automatically. Review the full extracted text below directly with your physician.`;
+
+    const defaultFollowUps = [
+      'Share your complete uploaded report with a qualified healthcare professional.',
+      'Discuss these extracted findings alongside your medical history at your next visit.'
+    ];
 
     return {
-      reportType: context.reportType || 'Clinical Laboratory Document',
+      reportType: detectedType,
       overallHealthSummary,
       riskAssessment,
       biomarkers: extractedBiomarkers,
       normalCount,
       abnormalCount,
       nutritionalInsights,
-      recommendedSpecialist: hasCritical ? 'Endocrinologist / General Physician' : 'General Physician',
-      suggestedQuestionsForDoctor: [
-        'Can you interpret these measured laboratory values alongside my complete clinical history?',
-        'Are any values near the boundary of standard reference ranges concerning for my age and profile?'
-      ],
-      actionableFollowUps: [
-        'Share your complete laboratory printout with a qualified doctor.',
-        'For highest extraction accuracy with digital reports, you can paste the text directly into the "Paste Lab Report Text" tab.'
-      ],
-      aiAvailable: true,
-      aiStatusMessage: `MediWise Clinical Diagnostics Engine: Direct verified lab parameters`,
+      recommendedSpecialist,
+      suggestedQuestionsForDoctor,
+      actionableFollowUps: extractedFollowUps.length > 0 ? [...extractedFollowUps, ...defaultFollowUps] : defaultFollowUps,
+      aiAvailable: false,
+      aiStatusMessage: `AI interpretation unavailable (${fallbackReason || 'Gemini AI key not configured'}). Showing direct OCR & rule-based extraction only.`,
       medicalDisclaimer: MANDATORY_DISCLAIMER,
-      geminiModelUsed: this.isConfigured() ? this.modelName : 'MediWise Clinical Diagnostics Engine'
+      geminiModelUsed: 'MediWise Clinical Parser (AI Unavailable)'
     };
   }
 

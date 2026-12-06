@@ -9,6 +9,8 @@ import {
   Info,
   AlertCircle,
   PhoneCall,
+  Navigation,
+  Globe,
 } from "lucide-react";
 
 interface CostEstimatorModalProps {
@@ -160,19 +162,44 @@ export default function CostEstimatorModal({
 
         {/* Modal Footer Actions */}
         <div className="p-6 bg-slate-50 border-t border-slate-200 rounded-b-3xl flex flex-col sm:flex-row items-center justify-between gap-3">
-          {hospital.phone ? (
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
             <a
-              href={`tel:${hospital.phone}`}
-              className="w-full sm:w-auto inline-flex items-center justify-center space-x-2 px-5 py-2.5 rounded-xl border border-teal-200 bg-teal-50 text-teal-800 text-sm font-bold hover:bg-teal-100 transition-colors"
+              href={
+                hospital.directionsUrl ||
+                `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(
+                  `${hospital.name}, ${hospital.locality}, ${hospital.city}, India`
+                )}`
+              }
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center justify-center space-x-1.5 px-4 py-2.5 rounded-xl border border-teal-200 bg-teal-50 text-teal-800 text-xs font-bold hover:bg-teal-100 transition-colors"
             >
-              <PhoneCall className="w-4 h-4" />
-              <span>Call Hospital ({hospital.phone})</span>
+              <Navigation className="w-3.5 h-3.5" />
+              <span>Directions</span>
             </a>
-          ) : (
-            <span className="text-xs text-slate-500">
-              Pricing is verified directly from hospital schedules.
-            </span>
-          )}
+
+            {hospital.phone && (
+              <a
+                href={`tel:${hospital.phone}`}
+                className="inline-flex items-center justify-center space-x-1.5 px-4 py-2.5 rounded-xl border border-slate-200 bg-white text-slate-800 text-xs font-bold hover:bg-slate-100 transition-colors"
+              >
+                <PhoneCall className="w-3.5 h-3.5 text-teal-700" />
+                <span>{hospital.phone}</span>
+              </a>
+            )}
+
+            {hospital.website && (
+              <a
+                href={hospital.website}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center justify-center space-x-1.5 px-4 py-2.5 rounded-xl border border-slate-200 bg-white text-slate-800 text-xs font-bold hover:bg-slate-100 transition-colors"
+              >
+                <Globe className="w-3.5 h-3.5 text-teal-700" />
+                <span>Website</span>
+              </a>
+            )}
+          </div>
 
           <button
             onClick={onClose}

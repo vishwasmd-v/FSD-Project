@@ -1,21 +1,9 @@
-import { NextResponse } from "next/server";
+import { NextRequest } from 'next/server';
+import { runControllerChain } from '@/lib/server/controllerRunner';
+import hospitalController from '@backend/controllers/hospitalController';
 
-export async function GET() {
-  return NextResponse.json(
-    {
-      success: false,
-      message: "In-memory mock hospital API has been retired. Use the live MySQL-backed Express endpoint (/api/hospitals).",
-    },
-    { status: 410 }
-  );
-}
+export const dynamic = 'force-dynamic';
 
-export async function POST() {
-  return NextResponse.json(
-    {
-      success: false,
-      message: "In-memory cost simulation API has been retired. Verified pricing is served from MySQL.",
-    },
-    { status: 410 }
-  );
+export async function GET(req: NextRequest) {
+  return runControllerChain([hospitalController.getHospitals], req);
 }

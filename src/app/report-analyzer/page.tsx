@@ -22,7 +22,7 @@ import {
   History,
 } from "lucide-react";
 import Link from "next/link";
-import { familyApi, getStoredToken, getStoredAiKey, reportsApi } from "@/lib/api";
+import { familyApi, getStoredToken, reportsApi } from "@/lib/api";
 
 export default function ReportAnalyzerPage() {
   const [currentReport, setCurrentReport] = useState<ReportAnalysisResult | null>(null);
@@ -33,6 +33,7 @@ export default function ReportAnalyzerPage() {
   const [isLoadingInitial, setIsLoadingInitial] = useState<boolean>(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [filterCategory, setFilterCategory] = useState<string>("All");
+  const [showFullExtractedText, setShowFullExtractedText] = useState<boolean>(false);
 
   useEffect(() => {
     async function loadUserContext() {
@@ -79,8 +80,6 @@ export default function ReportAnalyzerPage() {
     setIsAnalyzing(true);
     setErrorMessage(null);
     try {
-      const storedAiKey = getStoredAiKey();
-
       if (payload.file) {
         const formData = new FormData();
         formData.append("report", payload.file);
@@ -89,9 +88,6 @@ export default function ReportAnalyzerPage() {
         }
         formData.append("report_type", "Medical Report");
         formData.append("user_consent", String(payload.userConsent));
-        if (storedAiKey) {
-          formData.append("ai_api_key", storedAiKey);
-        }
 
         if (getStoredToken()) {
           try {
@@ -103,18 +99,12 @@ export default function ReportAnalyzerPage() {
               return;
             }
           } catch (backendErr: any) {
-            // Fall through to Vercel Gemini multimodal endpoint if backend OCR failed
-            console.warn("Backend upload attempt failed, trying direct Gemini endpoint:", backendErr?.message);
+            console.warn("Backend upload attempt failed, falling back to /api/analyze-report:", backendErr?.message);
           }
         }
 
-        const directHeaders: Record<string, string> = {};
-        if (storedAiKey) {
-          directHeaders["x-ai-api-key"] = storedAiKey;
-        }
         const directRes = await fetch("/api/analyze-report", {
           method: "POST",
-          headers: directHeaders,
           body: formData,
         });
         const directData = await directRes.json();
@@ -124,22 +114,15 @@ export default function ReportAnalyzerPage() {
           return;
         }
         throw new Error(
-          directData.message ||
-            (getStoredToken()
-              ? "Failed to upload and analyze medical report."
-              : "Please sign in or connect a Gemini API key for direct file analysis.")
+          directData.message || "Unable to read or analyze this document. Please upload a clear PDF, JPG, JPEG, or PNG."
         );
       }
 
       if (payload.reportText) {
-        const textHeaders: Record<string, string> = { "Content-Type": "application/json" };
-        if (storedAiKey) {
-          textHeaders["x-ai-api-key"] = storedAiKey;
-        }
         const response = await fetch("/api/analyze-report", {
           method: "POST",
-          headers: textHeaders,
-          body: JSON.stringify({ ...payload, apiKey: storedAiKey || undefined }),
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
         });
         const data = await response.json();
         if (!response.ok || !data.success) {
@@ -236,7 +219,7 @@ export default function ReportAnalyzerPage() {
             <div>
               <h3 className="text-sm font-bold text-amber-950">Authentication Required for Private Report Uploads</h3>
               <p className="text-xs text-amber-800 mt-0.5">
-                Medical reports contain sensitive personal health records and are stored privately in MySQL under your encrypted session. Sign in to upload PDF/JPG/PNG files and save your history.
+                Medical reports contain sensitive personal health records and are stored privately in our encrypted database and private storage under your session. Sign in to upload PDF/JPG/PNG files and save your history.
               </p>
             </div>
           </div>
@@ -358,14 +341,29 @@ export default function ReportAnalyzerPage() {
               </p>
             </div>
 
-            {/* Extracted OCR Text Preview */}
-            {currentReport.extracted_text_preview && (
-              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-1.5">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
-                  OCR Extracted Text Preview (Raw Document Content)
-                </span>
-                <pre className="text-xs text-slate-700 whitespace-pre-wrap font-mono max-h-36 overflow-y-auto">
-                  {currentReport.extracted_text_preview}
+            {/* Extracted OCR Text Viewer (Full text without premature truncation) */}
+            {(currentReport.extractedText || currentReport.extracted_text_preview) && (
+              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                    OCR Extracted Document Text
+                  </span>
+                  {(currentReport.extractedText || currentReport.extracted_text_preview || "").length > 500 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowFullExtractedText((prev) => !prev)}
+                      className="text-[11px] font-bold text-teal-700 hover:underline"
+                    >
+                      {showFullExtractedText ? "Collapse View" : "View Full Extracted Text"}
+                    </button>
+                  )}
+                </div>
+                <pre
+                  className={`text-xs text-slate-700 whitespace-pre-wrap font-mono overflow-y-auto ${
+                    showFullExtractedText ? "max-h-[32rem]" : "max-h-40"
+                  }`}
+                >
+                  {currentReport.extractedText || currentReport.extracted_text_preview}
                 </pre>
               </div>
             )}
@@ -396,14 +394,18 @@ export default function ReportAnalyzerPage() {
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h3 className="text-xl font-bold text-slate-900">
-                  Extracted Biomarker Values & Report Reference Intervals
+                  {["Blood Test", "Complete Blood Count", "Lipid Profile", "Metabolic Panel", "Thyroid Profile"].some((t) =>
+                    currentReport.reportType?.toLowerCase().includes(t.toLowerCase())
+                  )
+                    ? "Extracted Biomarker Values & Report Reference Intervals"
+                    : "Extracted Clinical Findings & Report Details"}
                 </h3>
                 <p className="text-xs text-slate-500">
-                  Values are evaluated strictly against reference ranges explicitly printed in your uploaded document.
+                  Facts and findings are extracted strictly from your uploaded document without invented diagnoses or ranges.
                 </p>
               </div>
 
-              <div className="flex gap-1.5 overflow-x-auto pb-1">
+              <div className="flex flex-wrap gap-1.5 pb-1">
                 {categories.map((cat) => (
                   <button
                     key={cat}
@@ -428,7 +430,7 @@ export default function ReportAnalyzerPage() {
               </div>
             ) : (
               <div className="bg-white rounded-2xl border border-dashed border-slate-300 p-8 text-center text-xs text-slate-500">
-                No structured line items were extracted. Review the Findings Summary above, or connect a Google Gemini API key (<code className="font-mono text-slate-700">AIza...</code>) for full multimodal reading of scans and non-standard documents.
+                No structured line items matched in this document. Review the summary above or share your full document with your physician.
               </div>
             )}
           </div>

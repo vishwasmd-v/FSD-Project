@@ -41,6 +41,16 @@ export interface Hospital {
   reviews: HospitalReview[];
   phone: string | null;
   emergencyPhone: string | null;
+  website?: string | null;
+  googlePlaceId?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
+  directionsUrl?: string | null;
+  ratingSource?: string | null;
+  priceCategory?: 'within_budget' | 'slightly_above_budget' | 'above_budget' | 'price_unavailable';
+  matchedTreatment?: string | null;
+  displayPrice?: string | null;
+  recommendationRationale?: string | null;
   image: string;
   accreditations: string[]; // e.g. NABH, JCI, NABL
   verificationStatus?: string;
@@ -78,6 +88,11 @@ export interface Appointment {
   reminderEnabled: boolean;
   reminderFrequency: '24 Hours Before' | '2 Hours Before' | 'Both';
   caregiverAssisted: boolean;
+  smsConsent?: boolean;
+  patientMobile?: string | null;
+  reminderStatus?: 'pending' | 'processing' | 'sent' | 'failed' | 'cancelled' | null;
+  reminderScheduledTime?: string | null;
+  reminderSentAt?: string | null;
 }
 
 export interface Medication {
@@ -144,5 +159,6 @@ export interface ReportAnalysisResult {
   medicalDisclaimer: string;
   aiAvailable?: boolean;
   aiStatusMessage?: string;
+  extractedText?: string;
   extracted_text_preview?: string;
 }

@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import { Appointment, FamilyMember, Hospital } from "@/types";
-import { hospitalsApi } from "@/lib/api";
+import { authApi, hospitalsApi } from "@/lib/api";
 import {
   X,
   Calendar,
@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   HeartHandshake,
   AlertCircle,
+  MessageSquare,
 } from "lucide-react";
 
 interface AppointmentModalProps {
@@ -73,8 +74,31 @@ export default function AppointmentModal({
   const [reminderFrequency, setReminderFrequency] = useState<
     "24 Hours Before" | "2 Hours Before" | "Both"
   >("Both");
+  const [smsConsent, setSmsConsent] = useState<boolean>(
+    Boolean(appointmentToReschedule?.smsConsent ?? false)
+  );
+  const [verifiedPhone, setVerifiedPhone] = useState<string>("");
+  const [isPhoneVerified, setIsPhoneVerified] = useState<boolean>(false);
+  const [mobileInput, setMobileInput] = useState<string>("");
+  const [verifyingMobile, setVerifyingMobile] = useState<boolean>(false);
+  const [mobileError, setMobileError] = useState<string | null>(null);
 
   useEffect(() => {
+    authApi
+      .getMe()
+      .then((res) => {
+        if (res?.success && res?.user) {
+          const phone = res.user.phone || "";
+          setVerifiedPhone(phone);
+          setMobileInput(phone);
+          setIsPhoneVerified(Boolean(res.user.phone_verified));
+          if (!appointmentToReschedule && res.user.phone_verified && res.user.sms_consent) {
+            setSmsConsent(true);
+          }
+        }
+      })
+      .catch(() => {});
+
     if (!initialHospital && !isRescheduling) {
       hospitalsApi
         .getHospitals()
@@ -97,9 +121,30 @@ export default function AppointmentModal({
 
   const currentMember = familyMembers.find((m) => String(m.id) === String(selectedMemberId));
 
+  const handleVerifyMobile = async () => {
+    setMobileError(null);
+    setVerifyingMobile(true);
+    try {
+      const res = await authApi.verifyMobile(mobileInput, true);
+      if (res?.success && res?.user) {
+        setVerifiedPhone(res.user.phone || mobileInput);
+        setIsPhoneVerified(Boolean(res.user.phone_verified));
+        setSmsConsent(true);
+      }
+    } catch (err: any) {
+      setMobileError(err?.message || "Invalid 10-digit Indian mobile number.");
+    } finally {
+      setVerifyingMobile(false);
+    }
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!isRescheduling && (!selectedMemberId || !selectedHospitalId)) {
+      return;
+    }
+    if (smsConsent && !isPhoneVerified) {
+      setMobileError("Please verify your 10-digit mobile number to enable SMS reminders.");
       return;
     }
     const chosenHospital = hospitalOptions.find((h) => h.id === selectedHospitalId);
@@ -121,6 +166,8 @@ export default function AppointmentModal({
       timeSlot,
       reasonForVisit: reason.trim(),
       reminderFrequency,
+      smsConsent,
+      patientMobile: verifiedPhone || undefined,
       caregiverAssisted: Boolean(currentMember?.isElderly),
     });
     onClose();
@@ -142,7 +189,7 @@ export default function AppointmentModal({
               {isRescheduling ? "Update Appointment Details" : "Book Doctor Visit"}
             </h2>
             <p className="text-xs text-slate-300 mt-0.5">
-              Appointment schedule and in-app reminder preferences stored securely in MySQL.
+              Appointment schedule and in-app reminder preferences stored securely in the database.
             </p>
           </div>
           <button
@@ -322,26 +369,97 @@ export default function AppointmentModal({
             </div>
           )}
 
-          {/* Reminder Preferences */}
-          <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-center space-x-2">
-              <Bell className="w-4 h-4 text-teal-600 shrink-0" />
-              <div>
-                <p className="text-xs font-bold text-slate-800">In-App Reminder Schedule</p>
-                <p className="text-[11px] text-slate-500">
-                  Saved in MySQL notifications table (external SMS not configured)
-                </p>
+          {/* Reminder Preferences & DLT SMS Consent */}
+          <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-center space-x-2">
+                <Bell className="w-4 h-4 text-teal-600 shrink-0" />
+                <div>
+                  <p className="text-xs font-bold text-slate-800">24-Hour Reminder Schedule</p>
+                  <p className="text-[11px] text-slate-500">
+                    Tracked in database &amp; dispatched automatically 24h before your visit.
+                  </p>
+                </div>
               </div>
+              <select
+                value={reminderFrequency}
+                onChange={(e) => setReminderFrequency(e.target.value as any)}
+                className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-800"
+              >
+                <option value="24 Hours Before">24 Hours Before (SMS)</option>
+                <option value="Both">Both 24h &amp; 2h Before</option>
+                <option value="2 Hours Before">2 Hours Before Only</option>
+              </select>
             </div>
-            <select
-              value={reminderFrequency}
-              onChange={(e) => setReminderFrequency(e.target.value as any)}
-              className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-800"
-            >
-              <option value="Both">Both 24h &amp; 2h Before</option>
-              <option value="24 Hours Before">24 Hours Before Only</option>
-              <option value="2 Hours Before">2 Hours Before Only</option>
-            </select>
+
+            <div className="pt-2.5 border-t border-slate-200 space-y-2">
+              <div className="flex items-start space-x-2">
+                <input
+                  id="apt-sms-consent"
+                  type="checkbox"
+                  checked={smsConsent}
+                  onChange={(e) => {
+                    setSmsConsent(e.target.checked);
+                    setMobileError(null);
+                  }}
+                  className="mt-0.5 w-4 h-4 rounded-sm border-slate-300 text-teal-600 accent-teal-600 shrink-0"
+                />
+                <label htmlFor="apt-sms-consent" className="text-xs text-slate-700 leading-snug cursor-pointer">
+                  <span className="font-bold text-slate-900 inline-flex items-center space-x-1">
+                    <MessageSquare className="w-3.5 h-3.5 text-teal-600 mr-1" />
+                    <span>Enable Automatic 24-Hour SMS Reminder:</span>
+                  </span>{" "}
+                  I consent to receive DLT-compliant appointment reminder SMS on my verified mobile number.
+                </label>
+              </div>
+
+              {smsConsent && (
+                <div className="p-3 bg-white rounded-xl border border-slate-200 space-y-2">
+                  {isPhoneVerified && verifiedPhone ? (
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-emerald-700 font-bold flex items-center space-x-1.5">
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>Verified Mobile: {verifiedPhone}</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setIsPhoneVerified(false)}
+                        className="text-teal-700 font-semibold hover:underline"
+                      >
+                        Change
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5">
+                      <label className="block text-[11px] font-bold text-slate-700">
+                        Verify 10-Digit Indian Mobile Number for SMS Alerts
+                      </label>
+                      <div className="flex gap-2">
+                        <input
+                          type="tel"
+                          value={mobileInput}
+                          onChange={(e) => setMobileInput(e.target.value)}
+                          placeholder="e.g. 9876543210"
+                          className="flex-1 px-3 py-1.5 rounded-lg border border-slate-300 text-xs text-slate-900"
+                        />
+                        <button
+                          type="button"
+                          onClick={handleVerifyMobile}
+                          disabled={verifyingMobile || !mobileInput.trim()}
+                          className="px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs disabled:opacity-50"
+                        >
+                          {verifyingMobile ? "Verifying..." : "Verify Mobile"}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {mobileError && (
+                    <p className="text-[11px] font-bold text-rose-700">{mobileError}</p>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
 
           {/* Submit Actions */}

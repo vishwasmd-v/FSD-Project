@@ -5,25 +5,25 @@
  */
 
 function getApiBaseUrl(): string {
-  let url = (process.env.NEXT_PUBLIC_API_URL || '').trim();
-  
-  // If not configured or set to localhost:5000, use the live Railway production backend
+  const url = (process.env.NEXT_PUBLIC_API_URL || '').trim();
+
+  // Use NEXT_PUBLIC_API_URL when explicitly set to an external backend (e.g., Railway fallback before Neon cutover);
+  // otherwise default to same-origin Next.js / Vercel Functions `/api` routes.
   if (!url || url.includes('localhost:5000')) {
-    return 'https://fsd-project-production-42da4a73.up.railway.app/api';
+    return '/api';
   }
 
-  // Ensure protocol prefix
-  if (!url.startsWith('http://') && !url.startsWith('https://')) {
-    url = `https://${url}`;
+  let normalized = url;
+  if (!normalized.startsWith('/') && !normalized.startsWith('http://') && !normalized.startsWith('https://')) {
+    normalized = `https://${normalized}`;
   }
 
-  // Ensure /api suffix
-  url = url.replace(/\/+$/, '');
-  if (!url.endsWith('/api')) {
-    url = `${url}/api`;
+  normalized = normalized.replace(/\/+$/, '');
+  if (!normalized.endsWith('/api')) {
+    normalized = `${normalized}/api`;
   }
 
-  return url;
+  return normalized;
 }
 
 const API_BASE = getApiBaseUrl();
@@ -68,34 +68,10 @@ export function clearStoredAuth(): void {
 }
 
 /**
- * Optional client-side AI API key helpers (Gemini AIza... or Groq gsk_...)
- */
-export function getStoredAiKey(): string | null {
-  if (typeof window === 'undefined') return null;
-  return localStorage.getItem('mediwise_ai_api_key');
-}
-
-export function setStoredAiKey(key: string): void {
-  if (typeof window === 'undefined') return;
-  const cleaned = key.trim();
-  if (cleaned) {
-    localStorage.setItem('mediwise_ai_api_key', cleaned);
-  } else {
-    localStorage.removeItem('mediwise_ai_api_key');
-  }
-}
-
-export function clearStoredAiKey(): void {
-  if (typeof window === 'undefined') return;
-  localStorage.removeItem('mediwise_ai_api_key');
-}
-
-/**
  * Generalized HTTP fetch helper with automatic Auth headers & JSON parsing
  */
 async function fetchClient(endpoint: string, options: RequestInit = {}) {
   const token = getStoredToken();
-  const aiKey = getStoredAiKey();
   const headers: Record<string, string> = {
     ...(options.headers as Record<string, string> || {}),
   };
@@ -107,10 +83,6 @@ async function fetchClient(endpoint: string, options: RequestInit = {}) {
 
   if (token) {
     headers['Authorization'] = `Bearer ${token}`;
-  }
-
-  if (aiKey && !headers['x-ai-api-key']) {
-    headers['x-ai-api-key'] = aiKey;
   }
 
   const url = `${API_BASE}${endpoint.startsWith('/') ? endpoint : '/' + endpoint}`;
@@ -167,6 +139,13 @@ export const authApi = {
   async getMe() {
     return fetchClient('/auth/me');
   },
+
+  async verifyMobile(phone: string, smsConsent = true) {
+    return fetchClient('/auth/verify-mobile', {
+      method: 'POST',
+      body: JSON.stringify({ phone, sms_consent: smsConsent }),
+    });
+  },
 };
 
 // =========================================================================
@@ -193,14 +172,37 @@ export const hospitalsApi = {
   async getRecommendations(params: {
     city?: string;
     specialty?: string;
+    condition?: string;
     maxBudget?: number | string;
     treatmentName?: string;
+    userLatitude?: number;
+    userLongitude?: number;
   }) {
     const query = new URLSearchParams();
     for (const [k, v] of Object.entries(params)) {
-      if (v && v !== 'All') query.append(k, String(v));
+      if (v !== undefined && v !== null && v !== '' && v !== 'All') query.append(k, String(v));
     }
     return fetchClient(`/hospitals/recommendations?${query.toString()}`);
+  },
+
+  async searchHospitals(params: {
+    city?: string;
+    location?: string;
+    specialty?: string;
+    condition?: string;
+    treatmentName?: string;
+    maxBudget?: number | string;
+    userLatitude?: number | null;
+    userLongitude?: number | null;
+    includeGooglePlaces?: boolean;
+  }) {
+    const query = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) {
+      if (v !== undefined && v !== null && v !== '' && v !== 'All') {
+        query.append(k, String(v));
+      }
+    }
+    return fetchClient(`/hospitals/search?${query.toString()}`);
   },
 
   async getHospitalById(id: number | string) {
@@ -287,6 +289,10 @@ export const appointmentsApi = {
     return fetchClient(`/appointments/${id}`, {
       method: 'DELETE',
     });
+  },
+
+  async getAppointmentReminders(id: number | string) {
+    return fetchClient(`/appointments/${id}/reminders`);
   },
 };
 

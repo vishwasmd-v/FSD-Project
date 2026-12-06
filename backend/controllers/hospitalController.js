@@ -5,7 +5,7 @@
  */
 
 const { query } = require('../config/db');
-const { recommendHospitals } = require('../services/recommendationEngine');
+const { recommendHospitals, buildDirectionsUrl } = require('../services/recommendationEngine');
 const googlePlacesService = require('../services/googlePlacesService');
 
 /**
@@ -44,6 +44,7 @@ async function attachHospitalMetadata(hospitals) {
 
   return hospitals.map(h => ({
     ...h,
+    directionsUrl: buildDirectionsUrl(h),
     specialties: servicesMap[h.id] || [],
     treatment_estimates: treatmentsMap[h.id] || []
   }));
@@ -297,13 +298,28 @@ async function syncGooglePlaces(req, res, next) {
     await query(
       `UPDATE hospitals SET 
         google_place_id = ?, 
+        address = COALESCE(address, ?),
+        contact_number = COALESCE(contact_number, ?),
+        website = COALESCE(website, ?),
         latitude = COALESCE(latitude, ?), 
         longitude = COALESCE(longitude, ?),
         rating = ?,
         review_count = ?,
-        rating_source = 'Google Places Live API'
+        rating_source = 'Google Places Live API',
+        verification_status = 'verified',
+        last_verified_date = CURRENT_DATE
        WHERE id = ?`,
-      [place.place_id, place.latitude, place.longitude, place.rating, place.user_ratings_total, hospitalId]
+      [
+        place.place_id,
+        place.formatted_address || null,
+        place.contact_number || null,
+        place.website || null,
+        place.latitude,
+        place.longitude,
+        place.rating,
+        place.user_ratings_total,
+        hospitalId
+      ]
     );
 
     res.status(200).json({
@@ -316,9 +332,126 @@ async function syncGooglePlaces(req, res, next) {
   }
 }
 
+/**
+ * @desc    Unified hospital search by location, medical condition, specialty, and verified budget
+ * @route   GET /api/hospitals/search
+ * @access  Public
+ */
+async function searchHospitals(req, res, next) {
+  try {
+    const {
+      city,
+      location,
+      locality,
+      specialty,
+      condition,
+      treatmentName,
+      maxBudget,
+      userLatitude,
+      userLongitude,
+      includeGooglePlaces
+    } = req.query;
+
+    const locationTerm = (location || locality || '').trim();
+    const mappedSpecialties = condition ? googlePlacesService.mapConditionToSpecialties(condition) : [];
+    const targetSpecialty = specialty && specialty !== 'All' ? specialty.trim() : '';
+
+    // Resolve user coordinates if location text provided but GPS coordinates are absent
+    let resolvedLat = userLatitude ? parseFloat(userLatitude) : null;
+    let resolvedLng = userLongitude ? parseFloat(userLongitude) : null;
+    if ((!resolvedLat || !resolvedLng) && (locationTerm || (city && city !== 'All'))) {
+      const geo = await googlePlacesService.geocodeLocation(locationTerm || city);
+      if (geo) {
+        resolvedLat = geo.lat;
+        resolvedLng = geo.lng;
+      }
+    }
+
+    let sql = `
+      SELECT DISTINCT h.*
+      FROM hospitals h
+      LEFT JOIN hospital_services hs ON h.id = hs.hospital_id
+      WHERE 1=1
+    `;
+    const params = [];
+
+    if (city && city !== 'All') {
+      sql += ' AND LOWER(h.city) = LOWER(?)';
+      params.push(city.trim());
+    }
+
+    if (locationTerm) {
+      sql += " AND (LOWER(h.locality) LIKE LOWER(?) OR LOWER(h.city) LIKE LOWER(?) OR LOWER(h.name) LIKE LOWER(?) OR LOWER(COALESCE(h.address, '')) LIKE LOWER(?))";
+      const term = `%${locationTerm}%`;
+      params.push(term, term, term, term);
+    }
+
+    const [rows] = await query(sql, params);
+    let candidates = await attachHospitalMetadata(rows);
+
+    // Optionally enrich with Google Places live results when GOOGLE_MAPS_API_KEY is configured
+    let googlePlacesStatus = { enabled: googlePlacesService.isConfigured(), count: 0 };
+    if (includeGooglePlaces === 'true' && googlePlacesService.isConfigured()) {
+      const liveRes = await googlePlacesService.searchLiveHospitals({
+        location: locationTerm,
+        city,
+        specialty: targetSpecialty,
+        condition,
+        lat: resolvedLat,
+        lng: resolvedLng,
+        limit: 8
+      });
+
+      if (liveRes.success && Array.isArray(liveRes.hospitals)) {
+        const existingPlaceIds = new Set(candidates.map((h) => h.google_place_id).filter(Boolean));
+        const existingNames = new Set(candidates.map((h) => h.name.toLowerCase()));
+        const uniqueLive = liveRes.hospitals.filter(
+          (lp) => !existingPlaceIds.has(lp.google_place_id) && !existingNames.has(lp.name.toLowerCase())
+        );
+        candidates = candidates.concat(uniqueLive.map((u) => ({ ...u, directionsUrl: buildDirectionsUrl(u) })));
+        googlePlacesStatus.count = uniqueLive.length;
+      } else if (liveRes.reason) {
+        googlePlacesStatus.reason = liveRes.reason;
+      }
+    }
+
+    const recommendations = recommendHospitals(candidates, {
+      city,
+      locality: locationTerm,
+      location: locationTerm,
+      specialty: targetSpecialty,
+      condition,
+      treatmentName,
+      maxBudget,
+      userLatitude: resolvedLat,
+      userLongitude: resolvedLng
+    });
+
+    const combined = [
+      ...recommendations.results.within_budget,
+      ...recommendations.results.slightly_above_budget,
+      ...recommendations.results.price_unavailable
+    ];
+
+    res.status(200).json({
+      success: true,
+      count: combined.length,
+      mappedSpecialties,
+      searchCenter: resolvedLat && resolvedLng ? { lat: resolvedLat, lng: resolvedLng } : null,
+      googlePlaces: googlePlacesStatus,
+      criteria: recommendations.criteria,
+      results: recommendations.results,
+      data: combined
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
 module.exports = {
   getHospitals,
   getRecommendations,
+  searchHospitals,
   getHospitalById,
   getCitiesAndLocalities,
   getSpecialties,

@@ -1,21 +1,14 @@
-import { NextResponse } from "next/server";
+import { NextRequest } from 'next/server';
+import { runControllerChain } from '@/lib/server/controllerRunner';
+import appointmentController from '@backend/controllers/appointmentController';
+import { protect } from '@backend/middleware/authMiddleware';
 
-export async function GET() {
-  return NextResponse.json(
-    {
-      success: false,
-      message: "In-memory mock appointments API has been retired. Authenticated requests must use the Express + MySQL backend.",
-    },
-    { status: 410 }
-  );
+export const dynamic = 'force-dynamic';
+
+export async function GET(req: NextRequest) {
+  return runControllerChain([protect, appointmentController.getAppointments], req);
 }
 
-export async function POST() {
-  return NextResponse.json(
-    {
-      success: false,
-      message: "In-memory mock appointments API has been retired. Authenticated requests must use the Express + MySQL backend.",
-    },
-    { status: 410 }
-  );
+export async function POST(req: NextRequest) {
+  return runControllerChain([protect, appointmentController.createAppointment], req);
 }

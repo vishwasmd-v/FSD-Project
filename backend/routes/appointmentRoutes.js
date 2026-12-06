@@ -12,7 +12,8 @@ const {
   createAppointment,
   updateAppointment,
   cancelAppointment,
-  deleteAppointment
+  deleteAppointment,
+  getAppointmentReminders
 } = require('../controllers/appointmentController');
 const { protect } = require('../middleware/authMiddleware');
 
@@ -24,6 +25,7 @@ router.route('/')
   .post(createAppointment);
 
 router.patch('/:id/cancel', cancelAppointment);
+router.get('/:id/reminders', getAppointmentReminders);
 
 router.route('/:id')
   .get(getAppointmentById)

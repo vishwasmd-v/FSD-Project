@@ -151,7 +151,9 @@ export default function FamilyPage() {
       if (res.success) {
         setAppointments((prev) =>
           prev.map((a) =>
-            String(a.id) === String(appointmentId) ? { ...a, status: "Cancelled" } : a
+            String(a.id) === String(appointmentId)
+              ? { ...a, status: "Cancelled", reminderStatus: a.smsConsent ? "cancelled" : a.reminderStatus }
+              : a
           )
         );
       }
@@ -183,6 +185,7 @@ export default function FamilyPage() {
           status: "Rescheduled",
           appointment_date: data.appointmentDate,
           time_slot: data.timeSlot,
+          sms_consent: data.smsConsent,
         });
         if (res.success && res.data) {
           setAppointments((prev) =>
@@ -200,6 +203,8 @@ export default function FamilyPage() {
           reason_for_visit: data.reasonForVisit,
           reminder_enabled: true,
           reminder_frequency: data.reminderFrequency,
+          sms_consent: Boolean(data.smsConsent),
+          patient_mobile: data.patientMobile,
           caregiver_assisted: data.caregiverAssisted,
         });
         if (res.success && res.data) {
@@ -207,7 +212,7 @@ export default function FamilyPage() {
         }
       }
     } catch (err: any) {
-      setErrorBanner(err?.message || "Failed to save appointment to MySQL.");
+      setErrorBanner(err?.message || "Failed to save appointment to database.");
     } finally {
       setAppointmentToReschedule(null);
     }
@@ -353,7 +358,7 @@ export default function FamilyPage() {
   };
 
   const handleDeletePrescription = async (rxId: string) => {
-    if (!confirm("Delete this prescription record from MySQL?")) return;
+    if (!confirm("Delete this prescription record?")) return;
     try {
       await prescriptionsApi.deletePrescription(rxId);
       setPrescriptions((prev) => prev.filter((r) => String(r.id) !== String(rxId)));
@@ -383,7 +388,7 @@ export default function FamilyPage() {
           </div>
           <h1 className="text-2xl font-black text-slate-900">Sign In to Access Family Healthcare</h1>
           <p className="text-sm text-slate-600 max-w-lg mx-auto">
-            Family profiles, appointments, and prescriptions are strictly private and encrypted per user account in MySQL. Please sign in or create an account to manage your family&apos;s care.
+            Family profiles, appointments, and prescriptions are strictly private and encrypted per user account. Please sign in or create an account to manage your family&apos;s care.
           </p>
           <div className="pt-2">
             <Link
@@ -412,7 +417,7 @@ export default function FamilyPage() {
             Centralized Family Health &amp; Caregiver Hub
           </h1>
           <p className="text-sm text-slate-300 leading-relaxed">
-            Manage real family profiles, consultations, and prescriptions stored securely in MySQL. Includes Senior Assist Mode and browser audio readouts for elderly members.
+            Manage real family profiles, consultations, and prescriptions stored securely in our PostgreSQL database. Includes Senior Assist Mode and browser audio readouts for elderly members.
           </p>
 
           <div className="pt-2 flex flex-wrap gap-3">
@@ -600,6 +605,27 @@ export default function FamilyPage() {
                       >
                         {apt.status}
                       </span>
+                      {apt.smsConsent && (
+                        <span
+                          className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
+                            apt.reminderStatus === "sent"
+                              ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                              : apt.reminderStatus === "failed"
+                              ? "bg-rose-50 text-rose-700 border-rose-200"
+                              : apt.reminderStatus === "cancelled"
+                              ? "bg-slate-100 text-slate-500 border-slate-200"
+                              : "bg-teal-50 text-teal-800 border-teal-200"
+                          }`}
+                        >
+                          {apt.reminderStatus === "sent"
+                            ? "SMS Sent"
+                            : apt.reminderStatus === "failed"
+                            ? "SMS Failed"
+                            : apt.reminderStatus === "cancelled"
+                            ? "SMS Cancelled"
+                            : "SMS Scheduled (24h prior)"}
+                        </span>
+                      )}
                     </div>
 
                     <div className="space-y-1 text-xs text-slate-600">
@@ -679,7 +705,7 @@ export default function FamilyPage() {
                 <CalendarCheck className="w-10 h-10 text-slate-300 mx-auto" />
                 <p className="text-sm font-bold text-slate-800">No Appointments Found</p>
                 <p className="text-xs text-slate-500">
-                  Add a family member first, then click &quot;Schedule Appointment&quot; to create a MySQL-backed visit.
+                  Add a family member first, then click &quot;Schedule Appointment&quot; to create a verified visit.
                 </p>
               </div>
             )}
@@ -768,7 +794,7 @@ export default function FamilyPage() {
             <div className="text-center py-12 bg-white rounded-3xl border border-dashed border-slate-200 p-6 space-y-2">
               <Pill className="w-10 h-10 text-slate-300 mx-auto" />
               <p className="text-sm font-bold text-slate-800">No Prescriptions Saved</p>
-              <p className="text-xs text-slate-500">Click &quot;Add Prescription Record&quot; above to save medications to MySQL.</p>
+              <p className="text-xs text-slate-500">Click &quot;Add Prescription Record&quot; above to save medications to your family vault.</p>
             </div>
           )}
         </div>

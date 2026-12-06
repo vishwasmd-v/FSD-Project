@@ -31,11 +31,16 @@ async function protect(req, res, next) {
 
   try {
     // Verify JWT
-    const decoded = jwt.verify(token, process.env.JWT_SECRET || 'mediwise_super_secret_jwt_key_change_in_production_2026');
+    const secret = (process.env.JWT_SECRET || '').trim();
+    const isProd = process.env.NODE_ENV === 'production' || process.env.VERCEL === '1';
+    if (isProd && !secret) {
+      throw new Error('JWT_SECRET is missing in production environment.');
+    }
+    const decoded = jwt.verify(token, secret || 'mediwise_super_secret_jwt_key_change_in_production_2026');
 
     // Fetch user from MySQL to ensure account is active and valid
     const [rows] = await query(
-      'SELECT id, full_name, email, phone, role, is_active, created_at FROM users WHERE id = ?',
+      'SELECT id, full_name, email, phone, phone_verified, sms_consent, role, is_active, created_at FROM users WHERE id = ?',
       [decoded.id]
     );
 

@@ -28,9 +28,10 @@ yarn-error.log*
 .env*.local
 backend/.env
 
-# uploaded private medical records
+# uploaded private medical records & local DB backups
 backend/uploads/
 uploads/
+backend/database/backups/
 
 # tesseract ocr model cache
 *.traineddata
