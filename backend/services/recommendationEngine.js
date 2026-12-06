@@ -67,6 +67,10 @@ function specialtyMatchesTerm(candidateText, requestedSpecialties = []) {
       return true;
     }
     if (reqLower.includes('gynecology') && text.includes('gynecology')) return true;
+    if (reqLower.includes('oncology') && text.includes('oncology')) return true;
+    if (reqLower.includes('pulmonolog') && text.includes('pulmonolog')) return true;
+    if ((reqLower.includes('dentist') || reqLower.includes('dental')) && (text.includes('dentist') || text.includes('dental'))) return true;
+    if (reqLower.includes('nephrolog') && text.includes('nephrolog')) return true;
     if (reqLower.includes('urolog') && text.includes('urolog')) return true;
     if (reqLower.includes('psych') && text.includes('psych')) return true;
     if (reqLower.includes('orthoped') && text.includes('orthoped')) return true;
@@ -101,6 +105,9 @@ function parseFeeMetadata(estimate, requestedSpecialties, budgetLimit) {
 
   const searchHaystack = `${estimate.treatment_name || ''} ${department} ${doctorName || ''} ${notes}`;
   const matchesSearch = specialtyMatchesTerm(searchHaystack, requestedSpecialties);
+  const isGeneralSpecialtyRange = /General\s*\/\s*Surgical\s*\/\s*Specialty|General\s*&\s*Specialty Consultation|Urology\s*&\s*Specialty OPD|Standard Outpatient Consultation|General OPD\s*&/i.test(
+    estimate.treatment_name || ''
+  );
   const withinBudget = budgetLimit === null || (minCost !== null && minCost <= budgetLimit);
 
   return {
@@ -112,6 +119,7 @@ function parseFeeMetadata(estimate, requestedSpecialties, budgetLimit) {
     displayFee,
     withinBudget,
     matchesSearch,
+    isGeneralSpecialtyRange,
     priceSource: estimate.price_source || 'Owner Provided Fee Schedule',
     notes,
   };
@@ -230,7 +238,10 @@ function recommendHospitals(hospitals, criteria) {
         parsedFees.find((f) => f.treatmentName.toLowerCase().includes(treatmentName.toLowerCase())) || null;
     } else if (parsedFees.length > 0) {
       if (feeMatchSpecialties.length > 0) {
-        matchingFeeOption = parsedFees.find((f) => f.matchesSearch) || parsedFees[0];
+        matchingFeeOption =
+          parsedFees.find((f) => f.matchesSearch) ||
+          parsedFees.find((f) => f.isGeneralSpecialtyRange) ||
+          null;
       } else {
         matchingFeeOption = parsedFees[0];
       }
@@ -250,9 +261,9 @@ function recommendHospitals(hospitals, criteria) {
         ]
       : hospitalSpecs;
 
-    // Display strictly verified consultation options for the searched specialty/hospital
+    // Display strictly matching consultation options for the searched specialty (never unrelated department fees)
     const consultationOptions = feeMatchSpecialties.length > 0
-      ? (parsedFees.some((f) => f.matchesSearch) ? parsedFees.filter((f) => f.matchesSearch) : parsedFees)
+      ? parsedFees.filter((f) => f.matchesSearch || f.isGeneralSpecialtyRange)
       : parsedFees;
 
     // 5. Build transparent rationale

@@ -402,9 +402,11 @@ async function searchHospitals(req, res, next) {
     }
 
     if (locationTerm) {
-      sql += " AND (LOWER(h.locality) LIKE LOWER(?) OR LOWER(h.city) LIKE LOWER(?) OR LOWER(h.name) LIKE LOWER(?) OR LOWER(COALESCE(h.address, '')) LIKE LOWER(?))";
+      const normalizedLoc = locationTerm.toLowerCase() === 'devanur' ? 'devenur' : locationTerm;
+      sql += " AND (LOWER(h.locality) LIKE LOWER(?) OR LOWER(h.locality) LIKE LOWER(?) OR LOWER(h.city) LIKE LOWER(?) OR LOWER(h.name) LIKE LOWER(?) OR LOWER(COALESCE(h.address, '')) LIKE LOWER(?))";
       const term = `%${locationTerm}%`;
-      params.push(term, term, term, term);
+      const altTerm = `%${normalizedLoc}%`;
+      params.push(term, altTerm, term, term, term);
     }
 
     const [rows] = await query(sql, params);

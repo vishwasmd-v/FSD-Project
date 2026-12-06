@@ -22,9 +22,12 @@ import {
 function mapBackendHospital(h: any): Hospital {
   const estimates = Array.isArray(h.treatment_estimates) ? h.treatment_estimates : [];
   const verifiedEstimate = estimates.find((t: any) => t.min_cost !== null && t.min_cost !== undefined);
+  const hasExplicitPriceCategory = h.priceCategory !== undefined;
   const consultationFee =
     h.minCost !== undefined && h.minCost !== null
       ? parseFloat(h.minCost)
+      : hasExplicitPriceCategory
+      ? null
       : verifiedEstimate
       ? parseFloat(verifiedEstimate.min_cost)
       : h.consultation_fee
