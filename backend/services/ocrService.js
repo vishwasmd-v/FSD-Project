@@ -13,6 +13,53 @@
 const fs = require('fs');
 const path = require('path');
 const Tesseract = require('tesseract.js');
+// Polyfill Node <22.16 / serverless globals required by pdfjs-dist inside pdf-parse v2
+if (typeof process.getBuiltinModule !== 'function') {
+  process.getBuiltinModule = (id) => {
+    try {
+      return require(id);
+    } catch (_) {
+      return undefined;
+    }
+  };
+}
+if (typeof globalThis.DOMMatrix === 'undefined') {
+  globalThis.DOMMatrix = class DOMMatrix {
+    constructor(init) {
+      this.a = 1;
+      this.b = 0;
+      this.c = 0;
+      this.d = 1;
+      this.e = 0;
+      this.f = 0;
+      if (Array.isArray(init) && init.length >= 6) {
+        [this.a, this.b, this.c, this.d, this.e, this.f] = init;
+      }
+    }
+    multiplySelf() { return this; }
+    preMultiplySelf() { return this; }
+    translate() { return this; }
+    scale() { return this; }
+    rotate() { return this; }
+    invertSelf() { return this; }
+    transformPoint(p) { return p || { x: 0, y: 0 }; }
+  };
+}
+if (typeof globalThis.ImageData === 'undefined') {
+  globalThis.ImageData = class ImageData {
+    constructor(w, h) {
+      this.width = w;
+      this.height = h;
+      this.data = new Uint8ClampedArray(4);
+    }
+  };
+}
+if (typeof globalThis.Path2D === 'undefined') {
+  globalThis.Path2D = class Path2D {
+    addPath() {}
+  };
+}
+
 let PDFParse;
 try {
   const pdfModule = require('pdf-parse');
