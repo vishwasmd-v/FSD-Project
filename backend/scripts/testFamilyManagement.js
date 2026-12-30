@@ -87,15 +87,15 @@ async function runFamilyTestSuite() {
     // Setup: Create Two Isolated Users in MySQL
     // -------------------------------------------------------------
     const [uA] = await query(
-      `INSERT INTO users (full_name, email, password_hash, role) 
-       VALUES ('User Alpha', 'user_alpha@medwise.local', '$2b$12$DummyHashAlphaPlaceholder1234567890', 'citizen')`
+      `INSERT INTO users (full_name, email, email_verified, password_hash, role) 
+       VALUES ('User Alpha', 'user_alpha@medwise.local', TRUE, '$2b$12$DummyHashAlphaPlaceholder1234567890', 'citizen')`
     );
     userAId = uA.insertId;
     tokenA = generateToken({ id: userAId, email: 'user_alpha@medwise.local', role: 'citizen' });
 
     const [uB] = await query(
-      `INSERT INTO users (full_name, email, password_hash, role) 
-       VALUES ('User Beta', 'user_beta@medwise.local', '$2b$12$DummyHashBetaPlaceholder1234567890', 'citizen')`
+      `INSERT INTO users (full_name, email, email_verified, password_hash, role) 
+       VALUES ('User Beta', 'user_beta@medwise.local', TRUE, '$2b$12$DummyHashBetaPlaceholder1234567890', 'citizen')`
     );
     userBId = uB.insertId;
     tokenB = generateToken({ id: userBId, email: 'user_beta@medwise.local', role: 'citizen' });

@@ -7,9 +7,8 @@
 function getApiBaseUrl(): string {
   const url = (process.env.NEXT_PUBLIC_API_URL || '').trim();
 
-  // Use NEXT_PUBLIC_API_URL when explicitly set to an external backend (e.g., Railway fallback before Neon cutover);
-  // otherwise default to same-origin Next.js / Vercel Functions `/api` routes.
-  if (!url || url.includes('localhost:5000')) {
+  // Use same-origin Next.js / Vercel Functions `/api` routes in production or when legacy localhost/Railway URLs are set.
+  if (!url || url.includes('localhost:5000') || url.includes('up.railway.app')) {
     return '/api';
   }
 
@@ -106,12 +105,32 @@ async function fetchClient(endpoint: string, options: RequestInit = {}) {
   const data = isJson ? await response.json() : await response.text();
 
   if (!response.ok) {
-    if (response.status === 401 && !endpoint.startsWith('/auth/login') && !endpoint.startsWith('/auth/register')) {
+    if (
+      response.status === 401 &&
+      !endpoint.startsWith('/auth/login') &&
+      !endpoint.startsWith('/auth/register') &&
+      !endpoint.startsWith('/auth/verify-otp') &&
+      !endpoint.startsWith('/auth/resend-otp')
+    ) {
       clearStoredAuth();
     }
     const errorMsg = data?.message || data || `HTTP Error ${response.status}`;
-    const err = new Error(errorMsg) as Error & { status?: number };
+    const err = new Error(errorMsg) as Error & {
+      status?: number;
+      code?: string;
+      requiresVerification?: boolean;
+      retryAfterSeconds?: number;
+      remainingAttempts?: number;
+      email?: string;
+    };
     err.status = response.status;
+    if (data && typeof data === 'object') {
+      err.code = data.code;
+      err.requiresVerification = Boolean(data.requiresVerification);
+      err.retryAfterSeconds = data.retryAfterSeconds;
+      err.remainingAttempts = data.remainingAttempts;
+      err.email = data.email;
+    }
     throw err;
   }
 
@@ -131,6 +150,20 @@ export const authApi = {
       setStoredAuth(res.token, res.user);
     }
     return res;
+  },
+
+  async verifyEmailOtp(email: string, otp: string) {
+    return fetchClient('/auth/verify-otp', {
+      method: 'POST',
+      body: JSON.stringify({ email, otp }),
+    });
+  },
+
+  async resendEmailOtp(email: string) {
+    return fetchClient('/auth/resend-otp', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    });
   },
 
   async login(email: string, password: string) {

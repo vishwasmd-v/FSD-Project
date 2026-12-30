@@ -11,6 +11,7 @@ require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
 
 const { pool } = require('../config/db');
 const app = require('../server');
+const emailService = require('../services/emailService');
 
 const TEST_PORT = 5005;
 let server;
@@ -96,16 +97,38 @@ async function runIntegrationTests() {
       phone: '+91 9988776655'
     };
 
+    const otpInbox = {};
+    emailService.setTransportForTesting(async (payload) => {
+      otpInbox[payload.to] = payload.otp;
+      return { id: `integ_${Date.now()}` };
+    });
+
     const registerRes = await makeRequest({
       method: 'POST',
       path: '/api/auth/register',
       headers: { 'Content-Type': 'application/json' },
       body: regPayload
     });
+    assert(registerRes.status === 200 && registerRes.data.requiresVerification === true, 'Auth API: Registration initiates email OTP verification');
 
-    assert(registerRes.status === 201 && registerRes.data.token, 'Auth API: User registration succeeds and issues JWT token');
-    authToken = registerRes.data.token;
-    userId = registerRes.data.user.id;
+    const verifyRes = await makeRequest({
+      method: 'POST',
+      path: '/api/auth/verify-otp',
+      headers: { 'Content-Type': 'application/json' },
+      body: { email: regPayload.email, otp: otpInbox[regPayload.email.toLowerCase()] }
+    });
+    assert(verifyRes.status === 201 && verifyRes.data.user?.id, 'Auth API: OTP verification creates verified user account');
+
+    const loginRes = await makeRequest({
+      method: 'POST',
+      path: '/api/auth/login',
+      headers: { 'Content-Type': 'application/json' },
+      body: { email: regPayload.email, password: regPayload.password }
+    });
+
+    assert(loginRes.status === 200 && loginRes.data.token, 'Auth API: User login succeeds and issues JWT token');
+    authToken = loginRes.data.token;
+    userId = loginRes.data.user.id;
 
     const meRes = await makeRequest({
       method: 'GET',
@@ -317,6 +340,7 @@ async function runIntegrationTests() {
     console.error('Fatal Integration Test Error:', err);
     failed++;
   } finally {
+    emailService.clearTestingTransport();
     if (server) {
       server.close();
     }

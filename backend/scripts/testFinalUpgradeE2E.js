@@ -164,15 +164,15 @@ async function runTests() {
     // 1. Setup Users & Family Member
     // ------------------------------------------------------------------
     const [uA] = await query(
-      `INSERT INTO users (full_name, email, password_hash, role)
-       VALUES ('E2E Patient Alpha', 'e2e_alpha@medwise.local', '$2b$12$DummyHashAlphaPlaceholder1234567890', 'citizen')`
+      `INSERT INTO users (full_name, email, email_verified, password_hash, role)
+       VALUES ('E2E Patient Alpha', 'e2e_alpha@medwise.local', TRUE, '$2b$12$DummyHashAlphaPlaceholder1234567890', 'citizen')`
     );
     userAId = uA.insertId;
     tokenA = generateToken({ id: userAId, email: 'e2e_alpha@medwise.local', role: 'citizen' });
 
     const [uB] = await query(
-      `INSERT INTO users (full_name, email, password_hash, role)
-       VALUES ('E2E Patient Beta', 'e2e_beta@medwise.local', '$2b$12$DummyHashBetaPlaceholder1234567890', 'citizen')`
+      `INSERT INTO users (full_name, email, email_verified, password_hash, role)
+       VALUES ('E2E Patient Beta', 'e2e_beta@medwise.local', TRUE, '$2b$12$DummyHashBetaPlaceholder1234567890', 'citizen')`
     );
     userBId = uB.insertId;
     tokenB = generateToken({ id: userBId, email: 'e2e_beta@medwise.local', role: 'citizen' });

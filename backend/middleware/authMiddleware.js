@@ -38,9 +38,9 @@ async function protect(req, res, next) {
     }
     const decoded = jwt.verify(token, secret || 'mediwise_super_secret_jwt_key_change_in_production_2026');
 
-    // Fetch user from MySQL to ensure account is active and valid
+    // Fetch user from database to ensure account is active, verified, and valid
     const [rows] = await query(
-      'SELECT id, full_name, email, phone, phone_verified, sms_consent, role, is_active, created_at FROM users WHERE id = ?',
+      'SELECT id, full_name, email, email_verified, phone, phone_verified, sms_consent, role, is_active, created_at FROM users WHERE id = ?',
       [decoded.id]
     );
 
@@ -57,6 +57,14 @@ async function protect(req, res, next) {
       return res.status(403).json({
         success: false,
         message: 'This account has been deactivated. Contact support.'
+      });
+    }
+
+    if (!user.email_verified) {
+      return res.status(403).json({
+        success: false,
+        code: 'EMAIL_NOT_VERIFIED',
+        message: 'Please verify your email address before accessing protected features.'
       });
     }
 

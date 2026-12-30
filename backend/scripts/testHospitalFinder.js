@@ -265,14 +265,14 @@ async function runHospitalTestSuite() {
 
     // Create temporary citizen and admin users in MySQL for role-based tests
     const [citizenInsert] = await query(
-      `INSERT INTO users (full_name, email, password_hash, role) 
-       VALUES ('Finder Test Citizen', 'finder_citizen@medwise.local', '$2b$12$eXampleDummyBcryptHashPlaceholder123456', 'citizen')`
+      `INSERT INTO users (full_name, email, email_verified, password_hash, role) 
+       VALUES ('Finder Test Citizen', 'finder_citizen@medwise.local', TRUE, '$2b$12$eXampleDummyBcryptHashPlaceholder123456', 'citizen')`
     );
     const testCitizenId = citizenInsert.insertId;
 
     const [adminInsert] = await query(
-      `INSERT INTO users (full_name, email, password_hash, role) 
-       VALUES ('Finder Test Admin', 'finder_admin@medwise.local', '$2b$12$eXampleDummyBcryptHashPlaceholder123456', 'hospital_admin')`
+      `INSERT INTO users (full_name, email, email_verified, password_hash, role) 
+       VALUES ('Finder Test Admin', 'finder_admin@medwise.local', TRUE, '$2b$12$eXampleDummyBcryptHashPlaceholder123456', 'hospital_admin')`
     );
     const testAdminId = adminInsert.insertId;
 

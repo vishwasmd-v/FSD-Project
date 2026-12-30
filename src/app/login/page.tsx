@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { 
@@ -17,16 +17,25 @@ import {
   HeartPulse,
   Sparkles,
   Stethoscope,
-  AlertCircle
+  AlertCircle,
+  ShieldCheck,
+  RefreshCw
 } from "lucide-react";
 import { authApi } from "@/lib/api";
 
 export default function LoginPage() {
   const router = useRouter();
 
-  // Mode: login vs signup vs forgot
+  // Mode: login vs signup vs forgot vs email OTP verification
   const [isSignUp, setIsSignUp] = useState<boolean>(false);
   const [isForgotModalOpen, setIsForgotModalOpen] = useState<boolean>(false);
+  const [verificationPending, setVerificationPending] = useState<boolean>(false);
+  const [verificationEmail, setVerificationEmail] = useState<string>("");
+  const [otpCode, setOtpCode] = useState<string>("");
+  const [otpExpiresIn, setOtpExpiresIn] = useState<number>(0);
+  const [resendCooldown, setResendCooldown] = useState<number>(0);
+  const [isResending, setIsResending] = useState<boolean>(false);
+  const [showLoginRedirectPrompt, setShowLoginRedirectPrompt] = useState<boolean>(false);
 
   // Form states (Genuine authentication - no prefilled demo credentials)
   const [email, setEmail] = useState<string>("");
@@ -40,14 +49,47 @@ export default function LoginPage() {
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (!verificationPending) return;
+    const timer = setInterval(() => {
+      setOtpExpiresIn((prev) => (prev > 0 ? prev - 1 : 0));
+      setResendCooldown((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [verificationPending]);
+
+  const formatTimer = (seconds: number) => {
+    const mins = Math.floor(seconds / 60);
+    const secs = seconds % 60;
+    return `${mins}:${secs.toString().padStart(2, "0")}`;
+  };
+
   // Handle Submit
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsLoading(true);
     setErrorMessage(null);
     setSuccessMessage(null);
+    setShowLoginRedirectPrompt(false);
 
     try {
+      if (verificationPending) {
+        const cleanedOtp = otpCode.trim();
+        if (!/^\d{6}$/.test(cleanedOtp)) {
+          throw new Error("Please enter the 6-digit verification code sent to your email.");
+        }
+        const verifyRes = await authApi.verifyEmailOtp(verificationEmail, cleanedOtp);
+        setVerificationPending(false);
+        setOtpCode("");
+        setIsSignUp(false);
+        setEmail(verificationEmail);
+        setPassword("");
+        setSuccessMessage(
+          verifyRes.message || "Email verified and account created successfully. Please log in to continue."
+        );
+        return;
+      }
+
       const trimmedEmail = email.trim();
       if (!trimmedEmail || !password) {
         throw new Error("Email and password are required.");
@@ -60,7 +102,18 @@ export default function LoginPage() {
         if (password.length < 8) {
           throw new Error("Password must be at least 8 characters long.");
         }
-        await authApi.register(fullName.trim(), trimmedEmail, password);
+        const regRes = await authApi.register(fullName.trim(), trimmedEmail, password);
+        if (regRes.requiresVerification) {
+          setVerificationPending(true);
+          setVerificationEmail(regRes.data?.email || trimmedEmail.toLowerCase());
+          setOtpCode("");
+          setOtpExpiresIn(regRes.data?.expiresInSeconds ?? 300);
+          setResendCooldown(regRes.data?.resendCooldownSeconds ?? 60);
+          setSuccessMessage(
+            regRes.message || "Verification OTP sent to your email. Please enter it within 5 minutes."
+          );
+          return;
+        }
         setSuccessMessage("Account created successfully! Redirecting to MediWise...");
       } else {
         await authApi.login(trimmedEmail, password);
@@ -71,9 +124,36 @@ export default function LoginPage() {
         window.location.assign("/");
       }, 600);
     } catch (err: any) {
+      if (err?.code === "EMAIL_ALREADY_REGISTERED" || err?.status === 409) {
+        setShowLoginRedirectPrompt(true);
+      }
+      if (err?.code === "EMAIL_NOT_VERIFIED" || err?.requiresVerification) {
+        setVerificationEmail(err.email || email.trim().toLowerCase());
+      }
       setErrorMessage(err.message || "Authentication failed. Please check your credentials.");
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const handleResendOtp = async () => {
+    if (isResending || resendCooldown > 0 || !verificationEmail) return;
+    setIsResending(true);
+    setErrorMessage(null);
+    setSuccessMessage(null);
+    try {
+      const res = await authApi.resendEmailOtp(verificationEmail);
+      setOtpExpiresIn(res.data?.expiresInSeconds ?? 300);
+      setResendCooldown(res.data?.resendCooldownSeconds ?? 60);
+      setOtpCode("");
+      setSuccessMessage(res.message || `A new verification code has been sent to ${verificationEmail}.`);
+    } catch (err: any) {
+      if (typeof err?.retryAfterSeconds === "number" && err.retryAfterSeconds > 0) {
+        setResendCooldown(err.retryAfterSeconds);
+      }
+      setErrorMessage(err.message || "Unable to resend verification code right now.");
+    } finally {
+      setIsResending(false);
     }
   };
 
@@ -222,14 +302,20 @@ export default function LoginPage() {
             {/* Title & Subtitle */}
             <div className="text-center space-y-1 mb-6">
               <h2 className="text-2xl font-bold text-slate-900 tracking-tight">
-                {isSignUp ? (
+                {verificationPending ? (
+                  <>Verify Your <span className="text-[#0084c7]">Email</span></>
+                ) : isSignUp ? (
                   <>Create <span className="text-[#0084c7]">MediWise</span> Account</>
                 ) : (
                   <>Login to <span className="text-[#0084c7]">MediWise</span></>
                 )}
               </h2>
               <p className="text-xs text-slate-500 font-medium">
-                {isSignUp ? "Sign up to track family health and reports" : "Access your health dashboard and more"}
+                {verificationPending
+                  ? `Enter the 6-digit OTP sent to ${verificationEmail}`
+                  : isSignUp
+                  ? "Sign up to track family health and reports"
+                  : "Access your health dashboard and more"}
               </p>
             </div>
 
@@ -243,93 +329,171 @@ export default function LoginPage() {
 
             {/* Error notification banner */}
             {errorMessage && (
-              <div className="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold flex items-center space-x-2 animate-in fade-in">
-                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
-                <span>{errorMessage}</span>
+              <div className="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold space-y-2 animate-in fade-in">
+                <div className="flex items-center space-x-2">
+                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                  <span>{errorMessage}</span>
+                </div>
+                {showLoginRedirectPrompt && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsSignUp(false);
+                      setVerificationPending(false);
+                      setShowLoginRedirectPrompt(false);
+                      setErrorMessage(null);
+                      setSuccessMessage(null);
+                    }}
+                    className="inline-flex items-center space-x-1 text-xs font-bold text-[#0084c7] hover:underline pl-6"
+                  >
+                    <span>Go to Log In</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                )}
+                {!verificationPending && verificationEmail && errorMessage.toLowerCase().includes("verify your email") && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setVerificationPending(true);
+                      setErrorMessage(null);
+                      setSuccessMessage(null);
+                    }}
+                    className="inline-flex items-center space-x-1 text-xs font-bold text-[#0084c7] hover:underline pl-6"
+                  >
+                    <span>Enter or resend OTP</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                )}
               </div>
             )}
 
             {/* Form */}
             <form onSubmit={handleSubmit} className="space-y-4">
               
-              {/* Full name when sign up */}
-              {isSignUp && (
-                <div>
-                  <div className="relative">
-                    <input
-                      type="text"
-                      required
-                      value={fullName}
-                      onChange={(e) => setFullName(e.target.value)}
-                      placeholder="Full Name"
-                      className="w-full pl-10 pr-4 py-3 rounded-xl border border-slate-200 bg-slate-50/70 text-slate-900 placeholder:text-slate-400 text-sm font-medium focus:bg-white focus:border-[#0084c7] focus:ring-2 focus:ring-sky-100 focus:outline-none transition-all"
-                    />
-                    <Sparkles className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              {verificationPending ? (
+                <>
+                  <div>
+                    <div className="relative">
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={6}
+                        required
+                        value={otpCode}
+                        onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                        placeholder="Enter 6-digit OTP"
+                        className="w-full pl-10 pr-4 py-3 rounded-xl border border-slate-200 bg-slate-50/70 text-slate-900 placeholder:text-slate-400 text-sm font-bold tracking-[0.25em] focus:bg-white focus:border-[#0084c7] focus:ring-2 focus:ring-sky-100 focus:outline-none transition-all"
+                      />
+                      <ShieldCheck className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    </div>
                   </div>
-                </div>
+
+                  <div className="flex items-center justify-between text-xs pt-0.5">
+                    <span className={otpExpiresIn > 0 ? "text-slate-500 font-medium" : "text-rose-600 font-semibold"}>
+                      {otpExpiresIn > 0
+                        ? `Expires in ${formatTimer(otpExpiresIn)}`
+                        : "Code expired — request a new OTP"}
+                    </span>
+
+                    <button
+                      type="button"
+                      disabled={isResending || resendCooldown > 0}
+                      onClick={handleResendOtp}
+                      className="inline-flex items-center space-x-1 text-xs font-semibold text-[#0084c7] hover:text-sky-700 hover:underline disabled:text-slate-400 disabled:no-underline transition-colors cursor-pointer"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${isResending ? "animate-spin" : ""}`} />
+                      <span>
+                        {resendCooldown > 0
+                          ? `Resend in ${resendCooldown}s`
+                          : isResending
+                          ? "Sending..."
+                          : "Resend OTP"}
+                      </span>
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  {/* Full name when sign up */}
+                  {isSignUp && (
+                    <div>
+                      <div className="relative">
+                        <input
+                          type="text"
+                          required
+                          value={fullName}
+                          onChange={(e) => setFullName(e.target.value)}
+                          placeholder="Full Name"
+                          className="w-full pl-10 pr-4 py-3 rounded-xl border border-slate-200 bg-slate-50/70 text-slate-900 placeholder:text-slate-400 text-sm font-medium focus:bg-white focus:border-[#0084c7] focus:ring-2 focus:ring-sky-100 focus:outline-none transition-all"
+                        />
+                        <Sparkles className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Email Address */}
+                  <div>
+                    <div className="relative">
+                      <input
+                        type="email"
+                        required
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        placeholder="Email Address"
+                        className="w-full pl-10 pr-4 py-3 rounded-xl border border-slate-200 bg-slate-50/70 text-slate-900 placeholder:text-slate-400 text-sm font-medium focus:bg-white focus:border-[#0084c7] focus:ring-2 focus:ring-sky-100 focus:outline-none transition-all"
+                      />
+                      <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    </div>
+                  </div>
+
+                  {/* Password */}
+                  <div>
+                    <div className="relative">
+                      <input
+                        type={showPassword ? "text" : "password"}
+                        required
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="Password"
+                        className="w-full pl-10 pr-10 py-3 rounded-xl border border-slate-200 bg-slate-50/70 text-slate-900 placeholder:text-slate-400 text-sm font-medium focus:bg-white focus:border-[#0084c7] focus:ring-2 focus:ring-sky-100 focus:outline-none transition-all"
+                      />
+                      <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword(!showPassword)}
+                        className="text-slate-400 hover:text-slate-600 absolute right-3.5 top-1/2 -translate-y-1/2 transition-colors"
+                      >
+                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Remember Me & Forgot Password Row */}
+                  {!isSignUp && (
+                    <div className="flex items-center justify-between text-xs pt-0.5">
+                      <label className="flex items-center space-x-2 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={rememberMe}
+                          onChange={(e) => setRememberMe(e.target.checked)}
+                          className="w-4 h-4 rounded-sm border-slate-300 text-[#0084c7] accent-[#0084c7] focus:ring-sky-400 cursor-pointer"
+                        />
+                        <span className="text-slate-600 font-medium">Remember me</span>
+                      </label>
+
+                      <button
+                        type="button"
+                        onClick={() => setIsForgotModalOpen(true)}
+                        className="text-xs font-semibold text-[#0084c7] hover:text-sky-700 hover:underline transition-colors"
+                      >
+                        Forgot Password?
+                      </button>
+                    </div>
+                  )}
+                </>
               )}
 
-              {/* Email Address */}
-              <div>
-                <div className="relative">
-                  <input
-                    type="email"
-                    required
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="Email Address"
-                    className="w-full pl-10 pr-4 py-3 rounded-xl border border-slate-200 bg-slate-50/70 text-slate-900 placeholder:text-slate-400 text-sm font-medium focus:bg-white focus:border-[#0084c7] focus:ring-2 focus:ring-sky-100 focus:outline-none transition-all"
-                  />
-                  <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                </div>
-              </div>
-
-              {/* Password */}
-              <div>
-                <div className="relative">
-                  <input
-                    type={showPassword ? "text" : "password"}
-                    required
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Password"
-                    className="w-full pl-10 pr-10 py-3 rounded-xl border border-slate-200 bg-slate-50/70 text-slate-900 placeholder:text-slate-400 text-sm font-medium focus:bg-white focus:border-[#0084c7] focus:ring-2 focus:ring-sky-100 focus:outline-none transition-all"
-                  />
-                  <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="text-slate-400 hover:text-slate-600 absolute right-3.5 top-1/2 -translate-y-1/2 transition-colors"
-                  >
-                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
-              </div>
-
-              {/* Remember Me & Forgot Password Row */}
-              {!isSignUp && (
-                <div className="flex items-center justify-between text-xs pt-0.5">
-                  <label className="flex items-center space-x-2 cursor-pointer select-none">
-                    <input
-                      type="checkbox"
-                      checked={rememberMe}
-                      onChange={(e) => setRememberMe(e.target.checked)}
-                      className="w-4 h-4 rounded-sm border-slate-300 text-[#0084c7] accent-[#0084c7] focus:ring-sky-400 cursor-pointer"
-                    />
-                    <span className="text-slate-600 font-medium">Remember me</span>
-                  </label>
-
-                  <button
-                    type="button"
-                    onClick={() => setIsForgotModalOpen(true)}
-                    className="text-xs font-semibold text-[#0084c7] hover:text-sky-700 hover:underline transition-colors"
-                  >
-                    Forgot Password?
-                  </button>
-                </div>
-              )}
-
-              {/* Gradient Login / Sign-up Button */}
+              {/* Gradient Login / Sign-up / Verify OTP Button */}
               <button
                 type="submit"
                 disabled={isLoading}
@@ -338,11 +502,23 @@ export default function LoginPage() {
                 {isLoading ? (
                   <div className="flex items-center space-x-2">
                     <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                    <span>Signing In...</span>
+                    <span>
+                      {verificationPending
+                        ? "Verifying OTP..."
+                        : isSignUp
+                        ? "Sending OTP..."
+                        : "Signing In..."}
+                    </span>
                   </div>
                 ) : (
                   <>
-                    <span>{isSignUp ? "Sign Up" : "Login"}</span>
+                    <span>
+                      {verificationPending
+                        ? "Verify OTP"
+                        : isSignUp
+                        ? "Sign Up"
+                        : "Login"}
+                    </span>
                     <ArrowRight className="w-4 h-4" />
                   </>
                 )}
@@ -352,13 +528,31 @@ export default function LoginPage() {
 
             {/* Toggle Sign Up / Login */}
             <div className="mt-6 pt-5 border-t border-slate-100 text-center text-xs text-slate-500">
-              {isSignUp ? (
+              {verificationPending ? (
+                <>
+                  Need to change email?{" "}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setVerificationPending(false);
+                      setIsSignUp(true);
+                      setOtpCode("");
+                      setSuccessMessage(null);
+                      setErrorMessage(null);
+                    }}
+                    className="font-bold text-[#0084c7] hover:underline"
+                  >
+                    Back to Sign Up
+                  </button>
+                </>
+              ) : isSignUp ? (
                 <>
                   Already have an account?{" "}
                   <button
                     type="button"
                     onClick={() => {
                       setIsSignUp(false);
+                      setShowLoginRedirectPrompt(false);
                       setSuccessMessage(null);
                       setErrorMessage(null);
                     }}
@@ -374,6 +568,8 @@ export default function LoginPage() {
                     type="button"
                     onClick={() => {
                       setIsSignUp(true);
+                      setShowLoginRedirectPrompt(false);
+                      setVerificationEmail("");
                       setSuccessMessage(null);
                       setErrorMessage(null);
                     }}

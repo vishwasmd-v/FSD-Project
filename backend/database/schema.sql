@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS users (
     id INT AUTO_INCREMENT PRIMARY KEY,
     full_name VARCHAR(120) NOT NULL,
     email VARCHAR(160) NOT NULL UNIQUE,
+    email_verified BOOLEAN NOT NULL DEFAULT FALSE,
     phone VARCHAR(20) NULL,
     phone_verified BOOLEAN NOT NULL DEFAULT FALSE,
     sms_consent BOOLEAN NOT NULL DEFAULT FALSE,
@@ -280,4 +281,24 @@ CREATE TABLE IF NOT EXISTS notifications (
     UNIQUE KEY uk_unique_reminder (appointment_id, notification_type),
     INDEX idx_notifications_user_status (user_id, status),
     INDEX idx_notifications_scheduled (scheduled_time, status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ---------------------------------------------------------------------
+-- TABLE 13: EMAIL_VERIFICATIONS (Pending Registrations & Hashed OTPs)
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS email_verifications (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    full_name VARCHAR(120) NOT NULL,
+    email VARCHAR(160) NOT NULL UNIQUE,
+    phone VARCHAR(20) NULL,
+    password_hash VARCHAR(255) NOT NULL,
+    otp_hash VARCHAR(128) NOT NULL,
+    expires_at DATETIME NOT NULL,
+    attempts INT NOT NULL DEFAULT 0,
+    resend_count INT NOT NULL DEFAULT 0,
+    last_sent_at DATETIME NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_email_verifications_email (email),
+    INDEX idx_email_verifications_expires (expires_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

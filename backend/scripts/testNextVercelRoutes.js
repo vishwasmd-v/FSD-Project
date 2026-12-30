@@ -17,6 +17,7 @@
 
 const assert = require('assert');
 const fs = require('fs');
+const http = require('http');
 const path = require('path');
 const { spawn } = require('child_process');
 const { adaptSqlForPostgres } = require('../config/db');
@@ -83,11 +84,35 @@ async function runTests() {
     'seed.pg.sql defines idempotent 16-hospital reference seed'
   );
 
-  // 2. Start Next.js production server on isolated port with CRON_SECRET
+  // 2. Start local mock Resend endpoint + Next.js production server on isolated port
   console.log('\n[2/4] Booting Next.js production server (`next start`)...');
   const port = 3019;
+  const mockEmailPort = 3020;
   const baseUrl = `http://127.0.0.1:${port}/api`;
   const testCronSecret = 'mediwise_test_cron_secret_2026_verified';
+  const capturedOtpByEmail = {};
+
+  const mockResendServer = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', (chunk) => (raw += chunk));
+    req.on('end', () => {
+      try {
+        const body = JSON.parse(raw || '{}');
+        const recipient = Array.isArray(body.to) ? String(body.to[0] || '').toLowerCase() : '';
+        const text = String(body.text || body.html || '');
+        const match = text.match(/\b(\d{6})\b/);
+        if (recipient && match) {
+          capturedOtpByEmail[recipient] = match[1];
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ id: `resend_test_${Date.now()}` }));
+      } catch (err) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ message: err.message }));
+      }
+    });
+  });
+  await new Promise((resolve) => mockResendServer.listen(mockEmailPort, '127.0.0.1', resolve));
 
   const nextBin = path.resolve(__dirname, '../../node_modules/next/dist/bin/next');
   const child = spawn(process.execPath, [nextBin, 'start', '-p', String(port), '-H', '127.0.0.1'], {
@@ -96,6 +121,9 @@ async function runTests() {
       ...process.env,
       CRON_SECRET: testCronSecret,
       SMS_DRY_RUN: 'true',
+      RESEND_API_KEY: 're_test_local_next_key',
+      RESEND_TEST_API_URL: `http://127.0.0.1:${mockEmailPort}/emails`,
+      EMAIL_FROM: 'MediWise <onboarding@resend.dev>',
       NODE_ENV: 'test',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -128,11 +156,20 @@ async function runTests() {
       body: JSON.stringify({ full_name: 'Vercel QA Patient', email: email1, password: pw }),
     });
     const regJson = await regRes.json();
-    const setCookieHeader = regRes.headers.get('set-cookie') || '';
-    check(regRes.status === 201 && Boolean(regJson.token), 'POST /api/auth/register creates user and issues JWT');
-    check(setCookieHeader.toLowerCase().includes('httponly'), 'Auth response sets HttpOnly session cookie');
-    cleanupIds.userId = regJson.user?.id;
-    const token1 = regJson.token;
+    const otp1 = capturedOtpByEmail[email1.toLowerCase()];
+    check(
+      regRes.status === 200 && regJson.requiresVerification === true && Boolean(otp1),
+      'POST /api/auth/register dispatches OTP via email API without immediate activation'
+    );
+
+    const verifyRes = await fetch(`${baseUrl}/auth/verify-otp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: email1, otp: otp1 }),
+    });
+    const verifyJson = await verifyRes.json();
+    check(verifyRes.status === 201 && Boolean(verifyJson.user?.id), 'POST /api/auth/verify-otp creates verified account');
+    cleanupIds.userId = verifyJson.user?.id;
 
     const badLogin = await fetch(`${baseUrl}/auth/login`, {
       method: 'POST',
@@ -147,7 +184,10 @@ async function runTests() {
       body: JSON.stringify({ email: email1, password: pw }),
     });
     const goodLoginJson = await goodLogin.json();
-    check(goodLogin.status === 200 && goodLoginJson.success === true, 'POST /api/auth/login succeeds with valid credentials');
+    const setCookieHeader = goodLogin.headers.get('set-cookie') || '';
+    const token1 = goodLoginJson.token;
+    check(goodLogin.status === 200 && Boolean(token1), 'POST /api/auth/login succeeds with verified credentials and issues JWT');
+    check(setCookieHeader.toLowerCase().includes('httponly'), 'Auth response sets HttpOnly session cookie');
 
     const meRes = await fetch(`${baseUrl}/auth/me`, {
       headers: { Authorization: `Bearer ${token1}` },
@@ -155,14 +195,24 @@ async function runTests() {
     check(meRes.status === 200, 'GET /api/auth/me succeeds with valid JWT');
 
     // Second user for isolation test
-    const reg2Res = await fetch(`${baseUrl}/auth/register`, {
+    await fetch(`${baseUrl}/auth/register`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ full_name: 'Other User', email: email2, password: pw }),
     });
-    const reg2Json = await reg2Res.json();
-    cleanupIds.secondUserId = reg2Json.user?.id;
-    const token2 = reg2Json.token;
+    await fetch(`${baseUrl}/auth/verify-otp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: email2, otp: capturedOtpByEmail[email2.toLowerCase()] }),
+    });
+    const login2Res = await fetch(`${baseUrl}/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: email2, password: pw }),
+    });
+    const login2Json = await login2Res.json();
+    cleanupIds.secondUserId = login2Json.user?.id;
+    const token2 = login2Json.token;
 
     // 4. Hospitals, Family, Appointments + Cron, Reports Upload/Download/Delete
     console.log('\n[4/4] Testing Hospitals, Family, Appointments, Cron & Report Analyzer Routes...');
@@ -331,6 +381,7 @@ function generateSampleLabPdf() {
     check(analyzeDirect.status === 200 && analyzeJson.success && analyzeJson.report?.reportType, `POST /api/analyze-report classifies report (${analyzeJson.report?.reportType})`);
   } finally {
     child.kill('SIGTERM');
+    mockResendServer.close();
     if (cleanupIds.userId) await query('DELETE FROM users WHERE id = ?', [cleanupIds.userId]).catch(() => {});
     if (cleanupIds.secondUserId) await query('DELETE FROM users WHERE id = ?', [cleanupIds.secondUserId]).catch(() => {});
     await pool.end().catch(() => {});

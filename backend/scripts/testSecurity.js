@@ -12,6 +12,7 @@ require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
 
 const { pool } = require('../config/db');
 const app = require('../server');
+const emailService = require('../services/emailService');
 
 const TEST_PORT = 5006;
 let server;
@@ -119,32 +120,49 @@ async function runSecurityTests() {
     // -------------------------------------------------------------
     // Setup Users for IDOR & Tenant Isolation Verification
     // -------------------------------------------------------------
-    const timestamp = Date.now();
-    const regUserA = await makeRequest({
-      method: 'POST',
-      path: '/api/auth/register',
-      headers: { 'Content-Type': 'application/json' },
-      body: {
-        full_name: 'Security User Alpha',
-        email: `sec_alpha_${timestamp}@medwise.io`,
-        password: 'AlphaPassword123!',
-        phone: '+91 9111122222'
-      }
+    const otpInbox = {};
+    emailService.setTransportForTesting(async (payload) => {
+      otpInbox[payload.to] = payload.otp;
+      return { id: `sec_${Date.now()}` };
     });
+
+    async function registerVerifyAndLogin(fullName, email, password, phone, extra = {}) {
+      await makeRequest({
+        method: 'POST',
+        path: '/api/auth/register',
+        headers: { 'Content-Type': 'application/json' },
+        body: { full_name: fullName, email, password, phone, ...extra }
+      });
+      await makeRequest({
+        method: 'POST',
+        path: '/api/auth/verify-otp',
+        headers: { 'Content-Type': 'application/json' },
+        body: { email, otp: otpInbox[email.toLowerCase()] }
+      });
+      return makeRequest({
+        method: 'POST',
+        path: '/api/auth/login',
+        headers: { 'Content-Type': 'application/json' },
+        body: { email, password }
+      });
+    }
+
+    const timestamp = Date.now();
+    const regUserA = await registerVerifyAndLogin(
+      'Security User Alpha',
+      `sec_alpha_${timestamp}@medwise.io`,
+      'AlphaPassword123!',
+      '+91 9111122222'
+    );
     userA.token = regUserA.data.token;
     userA.id = regUserA.data.user.id;
 
-    const regUserB = await makeRequest({
-      method: 'POST',
-      path: '/api/auth/register',
-      headers: { 'Content-Type': 'application/json' },
-      body: {
-        full_name: 'Security User Beta',
-        email: `sec_beta_${timestamp}@medwise.io`,
-        password: 'BetaPassword123!',
-        phone: '+91 9333344444'
-      }
-    });
+    const regUserB = await registerVerifyAndLogin(
+      'Security User Beta',
+      `sec_beta_${timestamp}@medwise.io`,
+      'BetaPassword123!',
+      '+91 9333344444'
+    );
     userB.token = regUserB.data.token;
     userB.id = regUserB.data.user.id;
 
@@ -347,20 +365,15 @@ async function runSecurityTests() {
     // -------------------------------------------------------------
     // Test 5: Privilege Escalation Prevention
     // -------------------------------------------------------------
-    const escalationRes = await makeRequest({
-      method: 'POST',
-      path: '/api/auth/register',
-      headers: { 'Content-Type': 'application/json' },
-      body: {
-        full_name: 'Privilege Attacker',
-        email: `attacker_${timestamp}@medwise.io`,
-        password: 'AttackerPassword123!',
-        role: 'admin',
-        is_admin: true
-      }
-    });
+    const escalationRes = await registerVerifyAndLogin(
+      'Privilege Attacker',
+      `attacker_${timestamp}@medwise.io`,
+      'AttackerPassword123!',
+      undefined,
+      { role: 'admin', is_admin: true }
+    );
     assert(
-      escalationRes.status === 201 && escalationRes.data.user.role === 'citizen',
+      escalationRes.status === 200 && escalationRes.data.user.role === 'citizen',
       'Privilege Escalation Defense: Role injection ignores forced admin and enforces citizen'
     );
 
@@ -417,6 +430,7 @@ async function runSecurityTests() {
     console.error('Fatal Security Test Error:', err);
     failed++;
   } finally {
+    emailService.clearTestingTransport();
     if (server) {
       server.close();
     }

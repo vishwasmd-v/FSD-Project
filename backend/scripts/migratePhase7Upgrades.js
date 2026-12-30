@@ -34,6 +34,11 @@ async function runPhase7Migrations(closePool = true) {
   const conn = await pool.getConnection();
   try {
     // 1. users table columns
+    if (!(await columnExists(conn, dbName, 'users', 'email_verified'))) {
+      await conn.query('ALTER TABLE users ADD COLUMN email_verified BOOLEAN NOT NULL DEFAULT FALSE AFTER email');
+      // Preserve existing registered users so they can still log in seamlessly
+      await conn.query('UPDATE users SET email_verified = TRUE');
+    }
     if (!(await columnExists(conn, dbName, 'users', 'phone_verified'))) {
       await conn.query('ALTER TABLE users ADD COLUMN phone_verified BOOLEAN NOT NULL DEFAULT FALSE AFTER phone');
     }
@@ -43,6 +48,26 @@ async function runPhase7Migrations(closePool = true) {
     if (!(await columnExists(conn, dbName, 'users', 'sms_consent_at'))) {
       await conn.query('ALTER TABLE users ADD COLUMN sms_consent_at DATETIME NULL AFTER sms_consent');
     }
+
+    // 1b. email_verifications table for OTP signup verification
+    await conn.query(`
+      CREATE TABLE IF NOT EXISTS email_verifications (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        full_name VARCHAR(120) NOT NULL,
+        email VARCHAR(160) NOT NULL UNIQUE,
+        phone VARCHAR(20) NULL,
+        password_hash VARCHAR(255) NOT NULL,
+        otp_hash VARCHAR(128) NOT NULL,
+        expires_at DATETIME NOT NULL,
+        attempts INT NOT NULL DEFAULT 0,
+        resend_count INT NOT NULL DEFAULT 0,
+        last_sent_at DATETIME NOT NULL,
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        INDEX idx_email_verifications_email (email),
+        INDEX idx_email_verifications_expires (expires_at)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
 
     // 2. appointments table columns
     if (!(await columnExists(conn, dbName, 'appointments', 'sms_consent'))) {

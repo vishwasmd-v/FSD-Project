@@ -86,13 +86,14 @@ async function upsertRow(client, table, row) {
   switch (table) {
     case 'users':
       await client.query(
-        `INSERT INTO users (id, full_name, email, phone, phone_verified, sms_consent, sms_consent_at, password_hash, role, is_active, created_at, updated_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,COALESCE($11, NOW()),COALESCE($12, NOW()))
+        `INSERT INTO users (id, full_name, email, email_verified, phone, phone_verified, sms_consent, sms_consent_at, password_hash, role, is_active, created_at, updated_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,COALESCE($12, NOW()),COALESCE($13, NOW()))
          ON CONFLICT (id) DO NOTHING`,
         [
           row.id,
           row.full_name,
           row.email,
+          toBool(row.email_verified, true),
           row.phone || null,
           toBool(row.phone_verified, false),
           toBool(row.sms_consent, false),

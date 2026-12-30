@@ -72,7 +72,48 @@ function validateLogin(req, res, next) {
   next();
 }
 
+function validateVerifyOtp(req, res, next) {
+  const { email, otp } = req.body;
+
+  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  if (!email || typeof email !== 'string' || !emailRegex.test(email.trim().toLowerCase())) {
+    return res.status(400).json({
+      success: false,
+      message: 'A valid email address is required.'
+    });
+  }
+
+  const cleanedOtp = typeof otp === 'string' || typeof otp === 'number' ? String(otp).trim() : '';
+  if (!/^\d{6}$/.test(cleanedOtp)) {
+    return res.status(400).json({
+      success: false,
+      message: 'Please enter a valid 6-digit verification code.'
+    });
+  }
+
+  req.body.email = email.trim().toLowerCase();
+  req.body.otp = cleanedOtp;
+  next();
+}
+
+function validateResendOtp(req, res, next) {
+  const { email } = req.body;
+
+  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  if (!email || typeof email !== 'string' || !emailRegex.test(email.trim().toLowerCase())) {
+    return res.status(400).json({
+      success: false,
+      message: 'A valid email address is required.'
+    });
+  }
+
+  req.body.email = email.trim().toLowerCase();
+  next();
+}
+
 module.exports = {
   validateRegister,
-  validateLogin
+  validateLogin,
+  validateVerifyOtp,
+  validateResendOtp
 };

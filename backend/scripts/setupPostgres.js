@@ -37,8 +37,16 @@ async function setupPostgres() {
     const seedPath = path.resolve(__dirname, '../database/seed.pg.sql');
 
     console.log(`Executing PostgreSQL schema from ${path.basename(schemaPath)}...`);
+    const { rows: emailColRows } = await client.query(
+      `SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'users' AND column_name = 'email_verified'`
+    );
+    const hadEmailVerifiedColumn = emailColRows.length > 0;
     const schemaSql = fs.readFileSync(schemaPath, 'utf8');
     await client.query(schemaSql);
+    if (!hadEmailVerifiedColumn) {
+      await client.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAULT FALSE');
+      await client.query('UPDATE users SET email_verified = TRUE');
+    }
     console.log('✅ PostgreSQL schema created/verified successfully.');
 
     console.log(`Executing reference seed from ${path.basename(seedPath)}...`);
