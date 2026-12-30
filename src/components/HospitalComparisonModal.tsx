@@ -3,6 +3,7 @@
 import React from "react";
 import { Hospital } from "@/types";
 import { formatCurrency } from "@/lib/utils";
+import { useBodyScrollLock } from "@/hooks/useBodyScrollLock";
 import { X, Star, MapPin, CheckCircle2, ShieldCheck, Bed, Building2 } from "lucide-react";
 
 interface HospitalComparisonModalProps {
@@ -18,19 +19,20 @@ export default function HospitalComparisonModal({
   onSelectHospital,
   onRemoveHospital,
 }: HospitalComparisonModalProps) {
+  useBodyScrollLock(hospitals.length > 0);
   if (hospitals.length === 0) return null;
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="bg-white rounded-3xl max-w-5xl w-full max-h-[92vh] overflow-y-auto shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 duration-150">
+    <div className="fixed inset-0 !mt-0 z-[100] overflow-hidden overscroll-none bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
+      <div className="bg-white rounded-3xl max-w-5xl w-full max-h-[90vh] supports-[height:90dvh]:max-h-[90dvh] flex flex-col overflow-hidden shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 duration-150">
         
         {/* Header */}
-        <div className="p-6 bg-slate-900 text-white rounded-t-3xl flex items-center justify-between">
-          <div className="flex items-center space-x-3">
-            <div className="w-10 h-10 rounded-xl bg-teal-500/20 text-teal-400 flex items-center justify-center">
+        <div className="p-5 sm:p-6 bg-slate-900 text-white flex items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center space-x-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-teal-500/20 text-teal-400 flex items-center justify-center shrink-0">
               <Building2 className="w-5 h-5" />
             </div>
-            <div>
+            <div className="min-w-0">
               <h2 className="text-xl font-bold">Compare Hospitals Side-by-Side</h2>
               <p className="text-xs text-slate-300">
                 Compare budget tiers, ratings, facilities, and critical bed capacity.
@@ -38,15 +40,17 @@ export default function HospitalComparisonModal({
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="text-slate-400 hover:text-white p-2 rounded-full hover:bg-slate-800 transition-colors"
+            aria-label="Close comparison"
+            className="text-slate-400 hover:text-white p-2 rounded-full hover:bg-slate-800 transition-colors shrink-0"
           >
             <X className="w-6 h-6" />
           </button>
         </div>
 
         {/* Comparison Grid */}
-        <div className="p-6 overflow-x-auto">
+        <div className="p-5 sm:p-6 flex-1 min-h-0 overflow-y-auto overflow-x-auto overscroll-contain">
           <div className="min-w-[640px] grid grid-cols-4 gap-4 text-sm">
             {/* Criteria Column */}
             <div className="space-y-4 pt-16 font-semibold text-slate-500">
@@ -195,7 +199,7 @@ export default function HospitalComparisonModal({
         </div>
 
         {/* Footer */}
-        <div className="p-4 bg-slate-50 border-t border-slate-200 text-right rounded-b-3xl">
+        <div className="p-4 bg-slate-50 border-t border-slate-200 text-right shrink-0">
           <button
             onClick={onClose}
             className="px-5 py-2 text-sm font-semibold text-slate-700 hover:text-slate-900"

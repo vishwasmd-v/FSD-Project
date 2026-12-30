@@ -22,6 +22,7 @@ import {
   RefreshCw
 } from "lucide-react";
 import { authApi } from "@/lib/api";
+import { useBodyScrollLock } from "@/hooks/useBodyScrollLock";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -29,6 +30,7 @@ export default function LoginPage() {
   // Mode: login vs signup vs forgot vs email OTP verification
   const [isSignUp, setIsSignUp] = useState<boolean>(false);
   const [isForgotModalOpen, setIsForgotModalOpen] = useState<boolean>(false);
+  useBodyScrollLock(isForgotModalOpen);
   const [verificationPending, setVerificationPending] = useState<boolean>(false);
   const [verificationEmail, setVerificationEmail] = useState<string>("");
   const [otpCode, setOtpCode] = useState<string>("");
@@ -598,8 +600,8 @@ export default function LoginPage() {
 
       {/* Forgot Password Modal */}
       {isForgotModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl p-6 max-w-sm w-full space-y-4 shadow-2xl animate-in zoom-in-95 duration-150">
+        <div className="fixed inset-0 !mt-0 z-[100] overflow-hidden overscroll-none bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl p-6 max-w-sm w-full max-h-[90vh] supports-[height:90dvh]:max-h-[90dvh] overflow-y-auto overscroll-contain space-y-4 shadow-2xl animate-in zoom-in-95 duration-150">
             <h3 className="text-base font-bold text-slate-900">Password Recovery</h3>
             <p className="text-xs text-slate-600 leading-relaxed">
               Automated email password reset is not currently enabled. Please contact your MediWise administrator or register a new account.

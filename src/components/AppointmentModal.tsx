@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from "react";
 import { Appointment, FamilyMember, Hospital } from "@/types";
 import { authApi, hospitalsApi } from "@/lib/api";
+import { useBodyScrollLock } from "@/hooks/useBodyScrollLock";
 import {
   X,
   Calendar,
@@ -119,6 +120,8 @@ export default function AppointmentModal({
     }
   }, [initialHospital, isRescheduling]);
 
+  useBodyScrollLock(true);
+
   const currentMember = familyMembers.find((m) => String(m.id) === String(selectedMemberId));
 
   const handleVerifyMobile = async () => {
@@ -174,13 +177,13 @@ export default function AppointmentModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="bg-white rounded-3xl max-w-xl w-full max-h-[92vh] overflow-y-auto shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 duration-150">
+    <div className="fixed inset-0 !mt-0 z-[100] overflow-hidden overscroll-none bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
+      <div className="bg-white rounded-3xl max-w-xl w-full max-h-[90vh] supports-[height:90dvh]:max-h-[90dvh] flex flex-col overflow-hidden shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 duration-150">
         {/* Header */}
-        <div className="p-6 bg-slate-900 text-white flex items-start justify-between">
-          <div>
+        <div className="p-5 sm:p-6 bg-slate-900 text-white flex items-start justify-between gap-3 shrink-0">
+          <div className="min-w-0">
             <div className="flex items-center space-x-2 text-teal-400 text-xs font-bold uppercase tracking-wider mb-1">
-              <Calendar className="w-4 h-4" />
+              <Calendar className="w-4 h-4 shrink-0" />
               <span>
                 {isRescheduling ? "Reschedule Appointment" : "Schedule Healthcare Appointment"}
               </span>
@@ -193,15 +196,17 @@ export default function AppointmentModal({
             </p>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="text-slate-400 hover:text-white p-2 rounded-full hover:bg-slate-800 transition-colors"
+            aria-label="Close popup"
+            className="text-slate-400 hover:text-white p-2 rounded-full hover:bg-slate-800 transition-colors shrink-0"
           >
             <X className="w-6 h-6" />
           </button>
         </div>
 
         {/* Form */}
-        <form onSubmit={handleSubmit} className="p-6 space-y-5">
+        <form onSubmit={handleSubmit} className="p-5 sm:p-6 space-y-5 flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain">
           {!isRescheduling && familyMembers.length === 0 ? (
             <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start space-x-2.5">
               <AlertCircle className="w-5 h-5 text-amber-600 shrink-0" />
@@ -259,7 +264,7 @@ export default function AppointmentModal({
           {/* Hospital & Doctor */}
           {!isRescheduling && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
+              <div className="min-w-0">
                 <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1">
                   Hospital (Database Directory)
                 </label>
@@ -268,7 +273,7 @@ export default function AppointmentModal({
                     type="text"
                     value={initialHospital.name}
                     readOnly
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-slate-100 text-slate-800 text-sm font-semibold"
+                    className="w-full min-w-0 px-3.5 py-2.5 rounded-xl border border-slate-300 bg-slate-100 text-slate-800 text-sm font-semibold"
                   />
                 ) : (
                   <select
@@ -279,7 +284,7 @@ export default function AppointmentModal({
                       if (found) setHospitalName(found.name);
                     }}
                     required
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-slate-50 text-slate-900 text-sm font-medium focus:ring-2 focus:ring-teal-500"
+                    className="w-full min-w-0 max-w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-slate-50 text-slate-900 text-sm font-medium focus:ring-2 focus:ring-teal-500"
                   >
                     {hospitalOptions.map((h) => (
                       <option key={h.id} value={h.id}>
@@ -289,7 +294,7 @@ export default function AppointmentModal({
                   </select>
                 )}
               </div>
-              <div>
+              <div className="min-w-0">
                 <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1">
                   Doctor Name
                 </label>
@@ -299,7 +304,7 @@ export default function AppointmentModal({
                   onChange={(e) => setDoctorName(e.target.value)}
                   placeholder="e.g. Dr. Ramesh Rao"
                   required
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-slate-50 text-slate-900 text-sm font-medium focus:ring-2 focus:ring-teal-500"
+                  className="w-full min-w-0 px-3.5 py-2.5 rounded-xl border border-slate-300 bg-slate-50 text-slate-900 text-sm font-medium focus:ring-2 focus:ring-teal-500"
                 />
               </div>
             </div>
@@ -323,7 +328,7 @@ export default function AppointmentModal({
 
           {/* Date & Time Slot */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
+            <div className="min-w-0">
               <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1">
                 Date
               </label>
@@ -332,17 +337,17 @@ export default function AppointmentModal({
                 value={appointmentDate}
                 onChange={(e) => setAppointmentDate(e.target.value)}
                 required
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-slate-50 text-slate-900 text-sm font-medium focus:ring-2 focus:ring-teal-500"
+                className="w-full min-w-0 px-3.5 py-2.5 rounded-xl border border-slate-300 bg-slate-50 text-slate-900 text-sm font-medium focus:ring-2 focus:ring-teal-500"
               />
             </div>
-            <div>
+            <div className="min-w-0">
               <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1">
                 Preferred Time Slot
               </label>
               <select
                 value={timeSlot}
                 onChange={(e) => setTimeSlot(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-slate-50 text-slate-900 text-sm font-medium focus:ring-2 focus:ring-teal-500"
+                className="w-full min-w-0 max-w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-slate-50 text-slate-900 text-sm font-medium focus:ring-2 focus:ring-teal-500"
               >
                 {TIME_SLOTS.map((slot) => (
                   <option key={slot} value={slot}>
@@ -372,9 +377,9 @@ export default function AppointmentModal({
           {/* Reminder Preferences & DLT SMS Consent */}
           <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div className="flex items-center space-x-2">
+              <div className="flex items-center space-x-2 min-w-0">
                 <Bell className="w-4 h-4 text-teal-600 shrink-0" />
-                <div>
+                <div className="min-w-0">
                   <p className="text-xs font-bold text-slate-800">24-Hour Reminder Schedule</p>
                   <p className="text-[11px] text-slate-500">
                     Tracked in database &amp; dispatched automatically 24h before your visit.
@@ -384,7 +389,7 @@ export default function AppointmentModal({
               <select
                 value={reminderFrequency}
                 onChange={(e) => setReminderFrequency(e.target.value as any)}
-                className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-800"
+                className="w-full sm:w-auto max-w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-800"
               >
                 <option value="24 Hours Before">24 Hours Before (SMS)</option>
                 <option value="Both">Both 24h &amp; 2h Before</option>
@@ -434,19 +439,19 @@ export default function AppointmentModal({
                       <label className="block text-[11px] font-bold text-slate-700">
                         Verify 10-Digit Indian Mobile Number for SMS Alerts
                       </label>
-                      <div className="flex gap-2">
+                      <div className="flex flex-col sm:flex-row gap-2">
                         <input
                           type="tel"
                           value={mobileInput}
                           onChange={(e) => setMobileInput(e.target.value)}
                           placeholder="e.g. 9876543210"
-                          className="flex-1 px-3 py-1.5 rounded-lg border border-slate-300 text-xs text-slate-900"
+                          className="flex-1 min-w-0 px-3 py-1.5 rounded-lg border border-slate-300 text-xs text-slate-900"
                         />
                         <button
                           type="button"
                           onClick={handleVerifyMobile}
                           disabled={verifyingMobile || !mobileInput.trim()}
-                          className="px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs disabled:opacity-50"
+                          className="px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs disabled:opacity-50 shrink-0"
                         >
                           {verifyingMobile ? "Verifying..." : "Verify Mobile"}
                         </button>
@@ -463,7 +468,7 @@ export default function AppointmentModal({
           </div>
 
           {/* Submit Actions */}
-          <div className="pt-2 flex items-center justify-end space-x-3">
+          <div className="pt-2 flex flex-wrap items-center justify-end gap-3">
             <button
               type="button"
               onClick={onClose}
@@ -474,7 +479,7 @@ export default function AppointmentModal({
             <button
               type="submit"
               disabled={!isRescheduling && familyMembers.length === 0}
-              className="flex items-center space-x-2 px-6 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold text-sm shadow-md shadow-teal-600/20 transition-all disabled:opacity-50"
+              className="flex items-center justify-center space-x-2 px-6 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold text-sm shadow-md shadow-teal-600/20 transition-all disabled:opacity-50"
             >
               <CheckCircle2 className="w-4 h-4" />
               <span>{isRescheduling ? "Save Rescheduled Time" : "Confirm Appointment"}</span>

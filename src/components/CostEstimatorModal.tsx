@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import { Hospital } from "@/types";
 import { formatCurrency } from "@/lib/utils";
+import { useBodyScrollLock } from "@/hooks/useBodyScrollLock";
 import {
   X,
   Calculator,
@@ -39,14 +40,16 @@ export default function CostEstimatorModal({
       selectedCost.maxCost !== null
   );
 
+  useBodyScrollLock(true);
+
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="bg-white rounded-3xl max-w-2xl w-full max-h-[92vh] overflow-y-auto shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 duration-150">
+    <div className="fixed inset-0 !mt-0 z-[100] overflow-hidden overscroll-none bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
+      <div className="bg-white rounded-3xl max-w-2xl w-full max-h-[90vh] supports-[height:90dvh]:max-h-[90dvh] flex flex-col overflow-hidden shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 duration-150">
         {/* Modal Header */}
-        <div className="p-6 bg-slate-900 text-white rounded-t-3xl flex items-start justify-between relative overflow-hidden">
-          <div className="relative z-10">
+        <div className="p-5 sm:p-6 bg-slate-900 text-white flex items-start justify-between gap-3 relative shrink-0">
+          <div className="relative z-10 min-w-0">
             <div className="flex items-center space-x-2 text-teal-400 text-xs font-bold uppercase tracking-wider mb-1">
-              <Calculator className="w-4 h-4" />
+              <Calculator className="w-4 h-4 shrink-0" />
               <span>Hospital Pricing & Cost Verification</span>
             </div>
             <h2 className="text-xl font-bold">{hospital.name}</h2>
@@ -58,15 +61,17 @@ export default function CostEstimatorModal({
             </p>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="text-slate-400 hover:text-white p-1.5 rounded-full hover:bg-slate-800 transition-colors"
+            aria-label="Close popup"
+            className="text-slate-400 hover:text-white p-1.5 rounded-full hover:bg-slate-800 transition-colors shrink-0"
           >
             <X className="w-6 h-6" />
           </button>
         </div>
 
         {/* Modal Body */}
-        <div className="p-6 space-y-6">
+        <div className="p-5 sm:p-6 space-y-6 flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain">
           {treatmentKeys.length > 0 ? (
             <div>
               <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-2">
@@ -187,7 +192,7 @@ export default function CostEstimatorModal({
         </div>
 
         {/* Modal Footer Actions */}
-        <div className="p-6 bg-slate-50 border-t border-slate-200 rounded-b-3xl flex flex-col sm:flex-row items-center justify-between gap-3">
+        <div className="p-5 sm:p-6 bg-slate-50 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-3 shrink-0">
           <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
             <a
               href={

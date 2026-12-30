@@ -4,6 +4,7 @@ import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { FamilyMember, Appointment, Prescription, Medication } from "@/types";
 import AppointmentModal from "@/components/AppointmentModal";
+import { useBodyScrollLock } from "@/hooks/useBodyScrollLock";
 import {
   AUTH_CHANGE_EVENT,
   authApi,
@@ -149,6 +150,8 @@ export default function FamilyPage() {
       window.removeEventListener("storage", handleAuthSync);
     };
   }, []);
+
+  useBodyScrollLock(isMemberModalOpen || isRxModalOpen);
 
   // Filtered Lists
   const filteredAppointments = appointments.filter((apt) => {
@@ -968,34 +971,39 @@ export default function FamilyPage() {
 
       {/* Family Member Add/Edit Modal */}
       {isMemberModalOpen && (
-        <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-lg w-full max-h-[92vh] overflow-y-auto shadow-2xl border border-slate-200">
-            <div className="p-5 bg-slate-900 text-white flex items-center justify-between">
-              <h3 className="text-lg font-bold">
+        <div className="fixed inset-0 !mt-0 z-[100] overflow-hidden overscroll-none bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
+          <div className="bg-white rounded-3xl max-w-lg w-full max-h-[90vh] supports-[height:90dvh]:max-h-[90dvh] flex flex-col overflow-hidden shadow-2xl border border-slate-200">
+            <div className="p-5 bg-slate-900 text-white flex items-center justify-between gap-3 shrink-0">
+              <h3 className="text-lg font-bold min-w-0">
                 {editingMember ? "Edit Family Member" : "Add Family Member"}
               </h3>
-              <button onClick={() => setIsMemberModalOpen(false)} className="text-slate-400 hover:text-white">
+              <button
+                type="button"
+                onClick={() => setIsMemberModalOpen(false)}
+                aria-label="Close modal"
+                className="text-slate-400 hover:text-white p-1.5 rounded-full hover:bg-slate-800 transition-colors shrink-0"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <form onSubmit={handleSaveMember} className="p-6 space-y-4 text-xs">
+            <form onSubmit={handleSaveMember} className="p-5 sm:p-6 space-y-4 text-xs flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
+                <div className="min-w-0">
                   <label className="font-bold text-slate-700 block mb-1">Full Name *</label>
                   <input
                     required
                     type="text"
                     value={memberForm.full_name}
                     onChange={(e) => setMemberForm({ ...memberForm, full_name: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                    className="w-full min-w-0 px-3 py-2 rounded-xl border border-slate-300"
                   />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <label className="font-bold text-slate-700 block mb-1">Relationship *</label>
                   <select
                     value={memberForm.relationship}
                     onChange={(e) => setMemberForm({ ...memberForm, relationship: e.target.value as any })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                    className="w-full min-w-0 max-w-full px-3 py-2 rounded-xl border border-slate-300"
                   >
                     {["Self", "Father", "Mother", "Spouse", "Child", "Grandfather", "Grandmother"].map((r) => (
                       <option key={r} value={r}>{r}</option>
@@ -1005,36 +1013,36 @@ export default function FamilyPage() {
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
+                <div className="min-w-0">
                   <label className="font-bold text-slate-700 block mb-1">Date of Birth *</label>
                   <input
                     required
                     type="date"
                     value={memberForm.date_of_birth}
                     onChange={(e) => setMemberForm({ ...memberForm, date_of_birth: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                    className="w-full min-w-0 px-3 py-2 rounded-xl border border-slate-300"
                   />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <label className="font-bold text-slate-700 block mb-1">Gender *</label>
                   <select
                     value={memberForm.gender}
                     onChange={(e) => setMemberForm({ ...memberForm, gender: e.target.value as any })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                    className="w-full min-w-0 max-w-full px-3 py-2 rounded-xl border border-slate-300"
                   >
                     <option value="Male">Male</option>
                     <option value="Female">Female</option>
                     <option value="Other">Other</option>
                   </select>
                 </div>
-                <div>
+                <div className="min-w-0">
                   <label className="font-bold text-slate-700 block mb-1">Blood Group</label>
                   <input
                     type="text"
                     placeholder="e.g. O+"
                     value={memberForm.blood_group}
                     onChange={(e) => setMemberForm({ ...memberForm, blood_group: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                    className="w-full min-w-0 px-3 py-2 rounded-xl border border-slate-300"
                   />
                 </div>
               </div>
@@ -1087,95 +1095,100 @@ export default function FamilyPage() {
 
       {/* Add Prescription Modal */}
       {isRxModalOpen && (
-        <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-lg w-full max-h-[92vh] overflow-y-auto shadow-2xl border border-slate-200">
-            <div className="p-5 bg-slate-900 text-white flex items-center justify-between">
-              <h3 className="text-lg font-bold">Add Prescription Record</h3>
-              <button onClick={() => setIsRxModalOpen(false)} className="text-slate-400 hover:text-white">
+        <div className="fixed inset-0 !mt-0 z-[100] overflow-hidden overscroll-none bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
+          <div className="bg-white rounded-3xl max-w-lg w-full max-h-[90vh] supports-[height:90dvh]:max-h-[90dvh] flex flex-col overflow-hidden shadow-2xl border border-slate-200">
+            <div className="p-5 bg-slate-900 text-white flex items-center justify-between gap-3 shrink-0">
+              <h3 className="text-lg font-bold min-w-0">Add Prescription Record</h3>
+              <button
+                type="button"
+                onClick={() => setIsRxModalOpen(false)}
+                aria-label="Close modal"
+                className="text-slate-400 hover:text-white p-1.5 rounded-full hover:bg-slate-800 transition-colors shrink-0"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <form onSubmit={handleSavePrescription} className="p-6 space-y-3 text-xs">
+            <form onSubmit={handleSavePrescription} className="p-5 sm:p-6 space-y-3 text-xs flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
+                <div className="min-w-0">
                   <label className="font-bold text-slate-700 block mb-1">Family Member *</label>
                   <select
                     required
                     value={rxForm.member_id}
                     onChange={(e) => setRxForm({ ...rxForm, member_id: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                    className="w-full min-w-0 max-w-full px-3 py-2 rounded-xl border border-slate-300"
                   >
                     {familyMembers.map((m) => (
                       <option key={m.id} value={m.id}>{m.name} ({m.relationship})</option>
                     ))}
                   </select>
                 </div>
-                <div>
+                <div className="min-w-0">
                   <label className="font-bold text-slate-700 block mb-1">Doctor Name *</label>
                   <input
                     required
                     type="text"
                     value={rxForm.doctor_name}
                     onChange={(e) => setRxForm({ ...rxForm, doctor_name: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                    className="w-full min-w-0 px-3 py-2 rounded-xl border border-slate-300"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
+                <div className="min-w-0">
                   <label className="font-bold text-slate-700 block mb-1">Hospital / Clinic</label>
                   <input
                     type="text"
                     value={rxForm.hospital_name}
                     onChange={(e) => setRxForm({ ...rxForm, hospital_name: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                    className="w-full min-w-0 px-3 py-2 rounded-xl border border-slate-300"
                   />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <label className="font-bold text-slate-700 block mb-1">Diagnosis *</label>
                   <input
                     required
                     type="text"
                     value={rxForm.diagnosis}
                     onChange={(e) => setRxForm({ ...rxForm, diagnosis: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                    className="w-full min-w-0 px-3 py-2 rounded-xl border border-slate-300"
                   />
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="min-w-0">
                   <label className="font-bold text-slate-700 block mb-1">Prescribed Date *</label>
                   <input
                     required
                     type="date"
                     value={rxForm.prescribed_date}
                     onChange={(e) => setRxForm({ ...rxForm, prescribed_date: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                    className="w-full min-w-0 px-3 py-2 rounded-xl border border-slate-300"
                   />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <label className="font-bold text-slate-700 block mb-1">Follow-up Date</label>
                   <input
                     type="date"
                     value={rxForm.follow_up_date}
                     onChange={(e) => setRxForm({ ...rxForm, follow_up_date: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                    className="w-full min-w-0 px-3 py-2 rounded-xl border border-slate-300"
                   />
                 </div>
               </div>
 
               <div className="p-3 bg-slate-50 rounded-2xl border border-slate-200 space-y-2">
                 <span className="font-bold text-slate-800 block">Primary Prescribed Medication</span>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <input
                     required
                     type="text"
                     placeholder="Medicine Name *"
                     value={rxForm.medName}
                     onChange={(e) => setRxForm({ ...rxForm, medName: e.target.value })}
-                    className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white"
+                    className="w-full min-w-0 px-3 py-1.5 rounded-lg border border-slate-300 bg-white"
                   />
                   <input
                     required
@@ -1183,7 +1196,7 @@ export default function FamilyPage() {
                     placeholder="Dosage (e.g. 500mg) *"
                     value={rxForm.medDosage}
                     onChange={(e) => setRxForm({ ...rxForm, medDosage: e.target.value })}
-                    className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white"
+                    className="w-full min-w-0 px-3 py-1.5 rounded-lg border border-slate-300 bg-white"
                   />
                   <input
                     required
@@ -1191,12 +1204,12 @@ export default function FamilyPage() {
                     placeholder="Frequency (e.g. Twice daily) *"
                     value={rxForm.medFrequency}
                     onChange={(e) => setRxForm({ ...rxForm, medFrequency: e.target.value })}
-                    className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white"
+                    className="w-full min-w-0 px-3 py-1.5 rounded-lg border border-slate-300 bg-white"
                   />
                   <select
                     value={rxForm.medTiming}
                     onChange={(e) => setRxForm({ ...rxForm, medTiming: e.target.value as any })}
-                    className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white"
+                    className="w-full min-w-0 max-w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white"
                   >
                     <option value="Before Meals">Before Meals</option>
                     <option value="After Meals">After Meals</option>
