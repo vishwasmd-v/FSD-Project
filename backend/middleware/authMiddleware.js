@@ -60,8 +60,10 @@ async function protect(req, res, next) {
       });
     }
 
-    // Attach user object to request
+    // Attach user object to request and prevent shared browser/proxy caching of user-private responses
     req.user = user;
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.setHeader('Pragma', 'no-cache');
     next();
   } catch (error) {
     if (error.name === 'TokenExpiredError') {
@@ -93,14 +95,26 @@ function authorize(...roles) {
   };
 }
 
+const ALLOWED_OWNED_TABLES = new Set([
+  'family_members',
+  'appointments',
+  'prescriptions',
+  'medical_reports',
+  'notifications'
+]);
+
 /**
  * Enforces ownership: Verifies that the requested resource belongs to req.user.id
- * Prevents cross-user data tampering or unauthorized snooping.
- * @param {string} tableName - MySQL table name
+ * Prevents cross-user data tampering or unauthorized snooping across all roles.
+ * @param {string} tableName - Database table name
  * @param {string} idParam - Request param name (e.g. 'id')
  */
 function requireOwnership(tableName, idParam = 'id') {
   return async (req, res, next) => {
+    if (!ALLOWED_OWNED_TABLES.has(tableName)) {
+      return res.status(500).json({ success: false, message: 'Invalid resource table configuration.' });
+    }
+
     const resourceId = req.params[idParam];
 
     if (!resourceId) {
@@ -117,8 +131,8 @@ function requireOwnership(tableName, idParam = 'id') {
         return res.status(404).json({ success: false, message: 'Resource not found.' });
       }
 
-      // Check ownership (or allow hospital_admin / privileged roles if applicable)
-      if (rows[0].user_id !== req.user.id && req.user.role !== 'hospital_admin') {
+      // Strictly enforce record owner match regardless of role
+      if (Number(rows[0].user_id) !== Number(req.user.id)) {
         return res.status(403).json({
           success: false,
           message: 'Forbidden: You do not have permission to access or modify this record.'

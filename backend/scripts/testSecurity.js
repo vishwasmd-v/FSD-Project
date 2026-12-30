@@ -206,6 +206,120 @@ async function runSecurityTests() {
       'IDOR Protection: User B cannot delete User A family member profile'
     );
 
+    // User A creates Appointment and Prescription; User B tries to list, read, update, cancel, delete
+    const [hospListRes, aptCreateRes, rxCreateRes] = await Promise.all([
+      makeRequest({ path: '/api/hospitals' }),
+      (async () => {
+        const hospitalsRes = await makeRequest({ path: '/api/hospitals' });
+        const hospitalId = hospitalsRes.data?.data?.[0]?.id || 1;
+        return makeRequest({
+          method: 'POST',
+          path: '/api/appointments',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${userA.token}` },
+          body: {
+            member_id: userAFamilyMemberId,
+            user_id: userB.id, // attempt user_id spoofing
+            hospital_id: hospitalId,
+            doctor_name: 'Dr. Isolation Check',
+            specialty: 'General Medicine',
+            appointment_date: new Date(Date.now() + 86400000 * 3).toISOString().split('T')[0],
+            time_slot: '10:15 AM'
+          }
+        });
+      })(),
+      makeRequest({
+        method: 'POST',
+        path: '/api/prescriptions',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${userA.token}` },
+        body: {
+          member_id: userAFamilyMemberId,
+          user_id: userB.id, // attempt user_id spoofing
+          doctor_name: 'Dr. Rx Isolation',
+          diagnosis: 'Hypertension',
+          prescription_date: new Date().toISOString().split('T')[0],
+          medications: [{ name: 'Amlodipine', dosage: '5mg', frequency: 'Once daily', timing: 'After Meals', duration: '30 days' }]
+        }
+      })
+    ]);
+
+    const userAAptId = aptCreateRes.data?.data?.id;
+    const userARxId = rxCreateRes.data?.data?.id;
+
+    assert(
+      aptCreateRes.status === 201 && Number(aptCreateRes.data?.data?.user_id) === Number(userA.id),
+      'Session Ownership: Appointment creation ignores body user_id spoofing and binds to JWT req.user.id'
+    );
+    assert(
+      rxCreateRes.status === 201 && Number(rxCreateRes.data?.data?.user_id) === Number(userA.id),
+      'Session Ownership: Prescription creation ignores body user_id spoofing and binds to JWT req.user.id'
+    );
+
+    const [bListFam, bListApt, bListRx, bGetApt, bUpdApt, bCancelApt, bDelApt, bGetRx, bDelRx, aMeRes] = await Promise.all([
+      makeRequest({ path: '/api/family', headers: { Authorization: `Bearer ${userB.token}` } }),
+      makeRequest({ path: '/api/appointments', headers: { Authorization: `Bearer ${userB.token}` } }),
+      makeRequest({ path: '/api/prescriptions', headers: { Authorization: `Bearer ${userB.token}` } }),
+      makeRequest({ path: `/api/appointments/${userAAptId}`, headers: { Authorization: `Bearer ${userB.token}` } }),
+      makeRequest({ method: 'PUT', path: `/api/appointments/${userAAptId}`, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${userB.token}` }, body: { status: 'Cancelled' } }),
+      makeRequest({ method: 'PATCH', path: `/api/appointments/${userAAptId}/cancel`, headers: { Authorization: `Bearer ${userB.token}` } }),
+      makeRequest({ method: 'DELETE', path: `/api/appointments/${userAAptId}`, headers: { Authorization: `Bearer ${userB.token}` } }),
+      makeRequest({ path: `/api/prescriptions/${userARxId}`, headers: { Authorization: `Bearer ${userB.token}` } }),
+      makeRequest({ method: 'DELETE', path: `/api/prescriptions/${userARxId}`, headers: { Authorization: `Bearer ${userB.token}` } }),
+      makeRequest({ path: '/api/auth/me', headers: { Authorization: `Bearer ${userA.token}` } })
+    ]);
+
+    assert(
+      bListFam.status === 200 && (bListFam.data?.count || 0) === 0 &&
+      bListApt.status === 200 && (bListApt.data?.count || 0) === 0 &&
+      bListRx.status === 200 && (bListRx.data?.count || 0) === 0,
+      'User Isolation: User B collections (family, appointments, prescriptions) never return User A records'
+    );
+    assert(
+      (bGetApt.status === 404 || bGetApt.status === 403) &&
+      (bUpdApt.status === 404 || bUpdApt.status === 403) &&
+      (bCancelApt.status === 404 || bCancelApt.status === 403) &&
+      (bDelApt.status === 404 || bDelApt.status === 403) &&
+      (bGetRx.status === 404 || bGetRx.status === 403) &&
+      (bDelRx.status === 404 || bDelRx.status === 403),
+      'Cross-User CRUD Defense: User B cannot read, update, cancel, or delete User A appointments or prescriptions'
+    );
+    assert(
+      String(aMeRes.headers['cache-control'] || '').includes('no-store'),
+      'Session Cache Defense: Authenticated responses enforce Cache-Control: no-store'
+    );
+
+    // Verify User B cannot bind an appointment or prescription to User A's family_member ID
+    const [bSpoofApt, bSpoofRx] = await Promise.all([
+      makeRequest({
+        method: 'POST',
+        path: '/api/appointments',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${userB.token}` },
+        body: {
+          member_id: userAFamilyMemberId,
+          hospital_id: hospListRes.data?.data?.[0]?.id || 1,
+          doctor_name: 'Dr. Spoof',
+          specialty: 'Cardiology',
+          appointment_date: new Date(Date.now() + 86400000 * 3).toISOString().split('T')[0],
+          time_slot: '11:00 AM'
+        }
+      }),
+      makeRequest({
+        method: 'POST',
+        path: '/api/prescriptions',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${userB.token}` },
+        body: {
+          member_id: userAFamilyMemberId,
+          doctor_name: 'Dr. Spoof Rx',
+          diagnosis: 'Test',
+          prescription_date: new Date().toISOString().split('T')[0]
+        }
+      })
+    ]);
+    assert(
+      (bSpoofApt.status === 404 || bSpoofApt.status === 403) &&
+      (bSpoofRx.status === 404 || bSpoofRx.status === 403),
+      'Cross-Tenant FK Defense: User B cannot create appointments or prescriptions linked to User A family_member'
+    );
+
     // -------------------------------------------------------------
     // Test 4: JWT Token Tampering & Invalid Signatures
     // -------------------------------------------------------------

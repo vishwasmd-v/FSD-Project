@@ -316,7 +316,7 @@ async function createAppointment(req, res, next) {
       });
     }
 
-    const [createdRows] = await query(`${APPOINTMENT_BASE_SELECT} WHERE a.id = ?`, [createdId]);
+    const [createdRows] = await query(`${APPOINTMENT_BASE_SELECT} WHERE a.id = ? AND a.user_id = ?`, [createdId, req.user.id]);
 
     res.status(201).json({
       success: true,
@@ -465,7 +465,7 @@ async function updateAppointment(req, res, next) {
       patientMobile: newPatientMobile
     });
 
-    const [updatedRows] = await query(`${APPOINTMENT_BASE_SELECT} WHERE a.id = ?`, [aptId]);
+    const [updatedRows] = await query(`${APPOINTMENT_BASE_SELECT} WHERE a.id = ? AND a.user_id = ?`, [aptId, req.user.id]);
 
     res.status(200).json({
       success: true,
@@ -502,7 +502,7 @@ async function cancelAppointment(req, res, next) {
       req.user.id
     ]);
 
-    await reminderScheduler.cancelAppointmentReminder(aptId);
+    await reminderScheduler.cancelAppointmentReminder(aptId, req.user.id);
 
     res.status(200).json({
       success: true,
@@ -533,7 +533,7 @@ async function deleteAppointment(req, res, next) {
       return res.status(404).json({ success: false, message: 'Appointment not found or access denied.' });
     }
 
-    await reminderScheduler.cancelAppointmentReminder(aptId);
+    await reminderScheduler.cancelAppointmentReminder(aptId, req.user.id);
     await query('DELETE FROM appointments WHERE id = ? AND user_id = ?', [aptId, req.user.id]);
 
     res.status(200).json({

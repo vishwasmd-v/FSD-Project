@@ -14,6 +14,7 @@ interface ReportUploaderProps {
   }) => void;
   isAnalyzing: boolean;
   familyMembers?: FamilyMember[];
+  disabled?: boolean;
 }
 
 const MAX_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
@@ -23,6 +24,7 @@ export default function ReportUploader({
   onAnalyze,
   isAnalyzing,
   familyMembers = [],
+  disabled = false,
 }: ReportUploaderProps) {
   const [dragActive, setDragActive] = useState<boolean>(false);
   const [rawText, setRawText] = useState<string>("");
@@ -61,6 +63,11 @@ export default function ReportUploader({
   const handleFileSelected = (file: File) => {
     setValidationError(null);
 
+    if (disabled) {
+      setValidationError("Please sign in to upload and analyze medical reports.");
+      return;
+    }
+
     if (!consentChecked) {
       setValidationError("Please confirm patient consent below before uploading a medical document.");
       return;
@@ -83,28 +90,6 @@ export default function ReportUploader({
       return;
     }
 
-    if (fileNameLower.endsWith(".txt") || fileNameLower.endsWith(".md")) {
-      file
-        .text()
-        .then((text) => {
-          onAnalyze({
-            reportText: text,
-            fileName: file.name,
-            memberId: selectedMemberId || undefined,
-            userConsent: consentChecked,
-          });
-        })
-        .catch(() => {
-          onAnalyze({
-            file,
-            fileName: file.name,
-            memberId: selectedMemberId || undefined,
-            userConsent: consentChecked,
-          });
-        });
-      return;
-    }
-
     onAnalyze({
       file,
       fileName: file.name,
@@ -116,6 +101,10 @@ export default function ReportUploader({
   const handleRawTextSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setValidationError(null);
+    if (disabled) {
+      setValidationError("Please sign in to analyze medical report text.");
+      return;
+    }
     if (!consentChecked) {
       setValidationError("Please confirm patient consent before analyzing medical values.");
       return;
@@ -220,7 +209,7 @@ export default function ReportUploader({
             type="file"
             accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.md,application/pdf,image/png,image/jpeg,image/webp,text/plain,text/markdown"
             onChange={handleFileChange}
-            disabled={isAnalyzing}
+            disabled={isAnalyzing || disabled}
             id="file-upload-input"
             className="absolute inset-0 w-full h-full opacity-0 cursor-pointer disabled:cursor-not-allowed"
           />
@@ -258,7 +247,7 @@ export default function ReportUploader({
           />
           <button
             type="submit"
-            disabled={isAnalyzing || !rawText.trim()}
+            disabled={isAnalyzing || disabled || !rawText.trim()}
             className="px-5 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs shadow-xs disabled:opacity-50"
           >
             {isAnalyzing ? "Analyzing Values..." : "Extract & Explain Values"}

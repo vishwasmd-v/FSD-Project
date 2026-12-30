@@ -215,10 +215,13 @@ async function uploadReport(req, res, next) {
       userConsent
     } = req.body;
 
-    let targetMemberId = parseInt(member_id || memberId, 10);
+    const rawMemberId = member_id !== undefined ? member_id : memberId;
+    let targetMemberId = rawMemberId !== undefined && String(rawMemberId).trim() !== ''
+      ? parseInt(rawMemberId, 10)
+      : NaN;
     let member = null;
 
-    if (member_id !== undefined || memberId !== undefined) {
+    if (rawMemberId !== undefined && String(rawMemberId).trim() !== '') {
       // Explicit member_id provided -> verify strict ownership
       if (!targetMemberId || isNaN(targetMemberId)) {
         if (req.file.path && fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
@@ -331,12 +334,12 @@ async function uploadReport(req, res, next) {
     const ocrStatus = hasUsableOcrText ? 'completed' : (canUseGeminiVision ? 'completed' : 'failed');
 
     await query(
-      'UPDATE medical_reports SET extracted_text = ?, ocr_status = ? WHERE id = ?',
-      [extractedText || (canUseGeminiVision ? '[Processed directly via Gemini Multimodal Vision]' : ''), ocrStatus, reportId]
+      'UPDATE medical_reports SET extracted_text = ?, ocr_status = ? WHERE id = ? AND user_id = ?',
+      [extractedText || (canUseGeminiVision ? '[Processed directly via Gemini Multimodal Vision]' : ''), ocrStatus, reportId, req.user.id]
     );
 
     if (!hasUsableOcrText && !canUseGeminiVision) {
-      await query("UPDATE medical_reports SET ai_status = 'failed' WHERE id = ?", [reportId]);
+      await query("UPDATE medical_reports SET ai_status = 'failed' WHERE id = ? AND user_id = ?", [reportId, req.user.id]);
       return res.status(422).json({
         success: false,
         message: ocrResult.error || 'Unable to read this report. Please upload a clearer PDF, JPG, JPEG, or PNG document.'
@@ -358,7 +361,7 @@ async function uploadReport(req, res, next) {
 
     // If OCR found no readable text AND AI found zero findings from visual inspection, reject blank/unreadable upload honestly
     if (!hasUsableOcrText && (!analysisOutput.biomarkers || analysisOutput.biomarkers.length === 0)) {
-      await query("UPDATE medical_reports SET ocr_status = 'failed', ai_status = 'failed' WHERE id = ?", [reportId]);
+      await query("UPDATE medical_reports SET ocr_status = 'failed', ai_status = 'failed' WHERE id = ? AND user_id = ?", [reportId, req.user.id]);
       return res.status(422).json({
         success: false,
         message: 'Unable to read this report. Please upload a clearer PDF, JPG, JPEG, or PNG document.'
@@ -366,9 +369,10 @@ async function uploadReport(req, res, next) {
     }
 
     if (analysisOutput.reportType) {
-      await query('UPDATE medical_reports SET report_type = ? WHERE id = ?', [
+      await query('UPDATE medical_reports SET report_type = ? WHERE id = ? AND user_id = ?', [
         String(analysisOutput.reportType).slice(0, 100),
-        reportId
+        reportId,
+        req.user.id
       ]);
     }
 
@@ -376,12 +380,12 @@ async function uploadReport(req, res, next) {
     await upsertReportAnalysis(reportId, analysisOutput);
 
     await query(
-      'UPDATE medical_reports SET ai_status = ? WHERE id = ?',
-      [analysisOutput.aiAvailable ? 'completed' : 'failed', reportId]
+      'UPDATE medical_reports SET ai_status = ? WHERE id = ? AND user_id = ?',
+      [analysisOutput.aiAvailable ? 'completed' : 'failed', reportId, req.user.id]
     );
 
     // 6. Fetch complete created report
-    const [savedReport] = await query('SELECT * FROM medical_reports WHERE id = ?', [reportId]);
+    const [savedReport] = await query('SELECT * FROM medical_reports WHERE id = ? AND user_id = ?', [reportId, req.user.id]);
     const [savedAnalysis] = await query('SELECT * FROM report_analyses WHERE report_id = ?', [reportId]);
 
     const formatted = formatReportResult(savedReport[0], savedAnalysis[0], member);
@@ -435,8 +439,8 @@ async function analyzeReport(req, res, next) {
     if (!text && fileBuffer) {
       const ocrRes = await ocrService.extractTextFromBuffer(fileBuffer, report.file_type, report.file_name);
       text = ocrRes.text;
-      await query('UPDATE medical_reports SET extracted_text = ?, ocr_status = ? WHERE id = ?', [
-        text, ocrRes.success ? 'completed' : 'failed', reportId
+      await query('UPDATE medical_reports SET extracted_text = ?, ocr_status = ? WHERE id = ? AND user_id = ?', [
+        text, ocrRes.success ? 'completed' : 'failed', reportId, req.user.id
       ]);
     }
 
@@ -454,18 +458,19 @@ async function analyzeReport(req, res, next) {
     });
 
     if (analysisOutput.reportType) {
-      await query('UPDATE medical_reports SET report_type = ? WHERE id = ?', [
+      await query('UPDATE medical_reports SET report_type = ? WHERE id = ? AND user_id = ?', [
         String(analysisOutput.reportType).slice(0, 100),
-        reportId
+        reportId,
+        req.user.id
       ]);
     }
 
     await upsertReportAnalysis(reportId, analysisOutput);
 
     const nextAiStatus = analysisOutput.aiAvailable ? 'completed' : 'failed';
-    await query('UPDATE medical_reports SET ai_status = ? WHERE id = ?', [nextAiStatus, reportId]);
+    await query('UPDATE medical_reports SET ai_status = ? WHERE id = ? AND user_id = ?', [nextAiStatus, reportId, req.user.id]);
 
-    const [refreshedReport] = await query('SELECT * FROM medical_reports WHERE id = ?', [reportId]);
+    const [refreshedReport] = await query('SELECT * FROM medical_reports WHERE id = ? AND user_id = ?', [reportId, req.user.id]);
     const [savedAnalysis] = await query('SELECT * FROM report_analyses WHERE report_id = ?', [reportId]);
     const formatted = formatReportResult(refreshedReport[0] || report, savedAnalysis[0]);
 

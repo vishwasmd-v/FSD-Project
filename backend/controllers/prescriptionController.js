@@ -294,9 +294,9 @@ async function createPrescription(req, res, next) {
       FROM prescriptions p
       JOIN family_members fm ON p.member_id = fm.id
       LEFT JOIN hospitals h ON p.hospital_id = h.id
-      WHERE p.id = ?
+      WHERE p.id = ? AND p.user_id = ?
     `;
-    const [createdRows] = await query(sqlCreated, [rxId]);
+    const [createdRows] = await query(sqlCreated, [rxId, req.user.id]);
     const [savedMeds] = await query('SELECT * FROM prescription_medications WHERE prescription_id = ?', [rxId]);
 
     res.status(201).json({
@@ -406,9 +406,9 @@ async function updatePrescription(req, res, next) {
       FROM prescriptions p
       JOIN family_members fm ON p.member_id = fm.id
       LEFT JOIN hospitals h ON p.hospital_id = h.id
-      WHERE p.id = ?
+      WHERE p.id = ? AND p.user_id = ?
     `;
-    const [updatedRows] = await query(sqlUpdated, [rxId]);
+    const [updatedRows] = await query(sqlUpdated, [rxId, req.user.id]);
     const [savedMeds] = await query('SELECT * FROM prescription_medications WHERE prescription_id = ?', [rxId]);
 
     res.status(200).json({

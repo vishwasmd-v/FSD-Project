@@ -15,7 +15,13 @@ import {
   HeartPulse,
   Lock
 } from "lucide-react";
-import { authApi, clearStoredAuth, getStoredToken, getStoredUser } from "@/lib/api";
+import {
+  AUTH_CHANGE_EVENT,
+  authApi,
+  clearStoredAuth,
+  getStoredToken,
+  getStoredUser,
+} from "@/lib/api";
 
 export default function Navbar() {
   const pathname = usePathname();
@@ -47,23 +53,41 @@ export default function Navbar() {
         if (res?.success && res?.user) {
           setCurrentUser(res.user);
           localStorage.setItem("mediwise_user", JSON.stringify(res.user));
+        } else {
+          clearStoredAuth();
+          setCurrentUser(null);
         }
       } catch (err: any) {
-        // Clear invalid/expired JWT if server explicitly rejects it
-        if (err?.message?.toLowerCase().includes("unauthorized") || err?.message?.toLowerCase().includes("token") || err?.message?.toLowerCase().includes("expired")) {
+        if (err?.status === 401 || err?.status === 403 || !getStoredToken()) {
           clearStoredAuth();
           setCurrentUser(null);
         }
       }
     }
     verifySession();
+
+    const handleAuthSync = () => {
+      const nextToken = getStoredToken();
+      if (!nextToken) {
+        setCurrentUser(null);
+      } else {
+        verifySession();
+      }
+    };
+
+    window.addEventListener(AUTH_CHANGE_EVENT, handleAuthSync);
+    window.addEventListener("storage", handleAuthSync);
+    return () => {
+      window.removeEventListener(AUTH_CHANGE_EVENT, handleAuthSync);
+      window.removeEventListener("storage", handleAuthSync);
+    };
   }, [pathname]);
 
   const handleLogout = async () => {
     await authApi.logout();
     setCurrentUser(null);
     setMobileMenuOpen(false);
-    window.location.href = "/login";
+    window.location.replace("/login");
   };
 
   const toggleElderlyMode = () => {
@@ -117,10 +141,10 @@ export default function Navbar() {
             </div>
             <div>
               <div className="flex items-center space-x-1.5">
-                <span className="text-xl font-black tracking-tight text-slate-900">MediWise</span>
-                <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-teal-100 text-teal-800">Official Portal</span>
+                <span className="text-lg sm:text-xl font-black tracking-tight text-slate-900">MediWise</span>
+                <span className="hidden sm:inline-block text-xs font-semibold px-2 py-0.5 rounded-full bg-teal-100 text-teal-800">Official Portal</span>
               </div>
-              <p className="text-xs text-slate-500 font-medium">Healthcare Assistance System</p>
+              <p className="text-[11px] sm:text-xs text-slate-500 font-medium">Healthcare Assistance System</p>
             </div>
           </Link>
 

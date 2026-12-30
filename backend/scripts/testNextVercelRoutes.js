@@ -303,10 +303,24 @@ function generateSampleLabPdf() {
       }
     }
 
-    // Raw text /analyze-report endpoint
-    const analyzeDirect = await fetch(`${baseUrl}/analyze-report`, {
+    // Raw text /analyze-report endpoint (must reject unauthenticated callers with 401 and accept authenticated JWT)
+    const analyzeUnauth = await fetch(`${baseUrl}/analyze-report`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        userConsent: true,
+        fileName: 'Chest_XRay_Note.txt',
+        reportText: 'Chest X-Ray PA View: Heart size normal. Lung fields clear. No pleural effusion.',
+      }),
+    });
+    check(analyzeUnauth.status === 401, 'POST /api/analyze-report blocks unauthenticated requests (401)');
+
+    const analyzeDirect = await fetch(`${baseUrl}/analyze-report`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token1}`,
+      },
       body: JSON.stringify({
         userConsent: true,
         fileName: 'Chest_XRay_Note.txt',

@@ -10,7 +10,8 @@
  * - Chronic conditions and allergies normalization.
  */
 
-const { query } = require('../config/db');
+const { query, isPostgres } = require('../config/db');
+const storageService = require('../services/storageService');
 
 /**
  * Helper to compute age from Date of Birth string (YYYY-MM-DD)
@@ -224,8 +225,8 @@ async function createFamilyMember(req, res, next) {
     );
 
     const [createdRows] = await query(
-      'SELECT * FROM family_members WHERE id = ?',
-      [result.insertId]
+      'SELECT * FROM family_members WHERE id = ? AND user_id = ?',
+      [result.insertId, req.user.id]
     );
 
     res.status(201).json({
@@ -326,7 +327,7 @@ async function updateFamilyMember(req, res, next) {
       ]
     );
 
-    const [updatedRows] = await query('SELECT * FROM family_members WHERE id = ?', [memberId]);
+    const [updatedRows] = await query('SELECT * FROM family_members WHERE id = ? AND user_id = ?', [memberId, req.user.id]);
 
     res.status(200).json({
       success: true,
@@ -357,6 +358,16 @@ async function deleteFamilyMember(req, res, next) {
 
     if (existing.length === 0) {
       return res.status(404).json({ success: false, message: 'Family member profile not found.' });
+    }
+
+    // Delete any private report files attached to this family member before cascade deletion
+    const reportCols = isPostgres() ? 'file_path, storage_provider' : 'file_path';
+    const [memberReports] = await query(
+      `SELECT ${reportCols} FROM medical_reports WHERE member_id = ? AND user_id = ?`,
+      [memberId, req.user.id]
+    );
+    for (const rep of memberReports) {
+      await storageService.deletePrivateFile(rep.file_path, rep.storage_provider || null);
     }
 
     await query('DELETE FROM family_members WHERE id = ? AND user_id = ?', [memberId, req.user.id]);

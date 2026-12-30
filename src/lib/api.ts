@@ -28,6 +28,14 @@ function getApiBaseUrl(): string {
 
 const API_BASE = getApiBaseUrl();
 
+export const AUTH_CHANGE_EVENT = 'mediwise:auth-changed';
+
+function notifyAuthChanged() {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event(AUTH_CHANGE_EVENT));
+  }
+}
+
 /**
  * Retrieve active JWT token from browser storage
  */
@@ -56,6 +64,7 @@ export function setStoredAuth(token: string, user: any): void {
   if (typeof window === 'undefined') return;
   localStorage.setItem('mediwise_token', token);
   localStorage.setItem('mediwise_user', JSON.stringify(user));
+  notifyAuthChanged();
 }
 
 /**
@@ -65,6 +74,7 @@ export function clearStoredAuth(): void {
   if (typeof window === 'undefined') return;
   localStorage.removeItem('mediwise_token');
   localStorage.removeItem('mediwise_user');
+  notifyAuthChanged();
 }
 
 /**
@@ -96,8 +106,13 @@ async function fetchClient(endpoint: string, options: RequestInit = {}) {
   const data = isJson ? await response.json() : await response.text();
 
   if (!response.ok) {
+    if (response.status === 401 && !endpoint.startsWith('/auth/login') && !endpoint.startsWith('/auth/register')) {
+      clearStoredAuth();
+    }
     const errorMsg = data?.message || data || `HTTP Error ${response.status}`;
-    throw new Error(errorMsg);
+    const err = new Error(errorMsg) as Error & { status?: number };
+    err.status = response.status;
+    throw err;
   }
 
   return data;
@@ -361,5 +376,31 @@ export const reportsApi = {
 
   getDownloadUrl(id: number | string): string {
     return `${API_BASE}/reports/${id}/download`;
+  },
+
+  async downloadReport(id: number | string, fileName?: string): Promise<void> {
+    const token = getStoredToken();
+    const headers: Record<string, string> = {};
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
+    const res = await fetch(`${API_BASE}/reports/${id}/download`, {
+      method: 'GET',
+      headers,
+      credentials: 'include',
+    });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => null);
+      throw new Error(errData?.message || 'Unable to download report.');
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName || `medical-report-${id}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
   },
 };

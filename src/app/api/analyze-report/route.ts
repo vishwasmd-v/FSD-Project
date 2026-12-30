@@ -1,78 +1,61 @@
-import { NextResponse } from 'next/server';
+import { NextRequest } from 'next/server';
+import { runControllerChain } from '@/lib/server/controllerRunner';
+import { protect } from '@backend/middleware/authMiddleware';
 import ocrService from '@backend/services/ocrService';
 import geminiService from '@backend/services/geminiService';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 120;
 
-export async function POST(req: Request) {
+async function analyzeReportAuthenticated(req: any, res: any) {
   try {
-    const contentType = req.headers.get('content-type') || '';
-    let reportText = '';
-    let fileName = 'Medical_Report';
+    let reportText = typeof req.body?.reportText === 'string' ? req.body.reportText : '';
+    let fileName =
+      typeof req.body?.fileName === 'string' && req.body.fileName.trim()
+        ? req.body.fileName.trim()
+        : 'Medical_Report';
     let mimeType = 'text/plain';
     let fileBuffer: Buffer | null = null;
-    let userConsent = false;
 
-    if (contentType.includes('multipart/form-data')) {
-      const formData = await req.formData();
-      const uploaded = (formData.get('report') || formData.get('file')) as File | null;
-      const textField = formData.get('reportText');
-      const consentField = formData.get('user_consent') ?? formData.get('userConsent');
-      userConsent = consentField === 'true' || consentField === '1';
+    const consentVal = req.body?.user_consent ?? req.body?.userConsent;
+    const userConsent =
+      consentVal === true || consentVal === 'true' || consentVal === '1' || consentVal === 1;
 
-      if (!userConsent) {
-        return NextResponse.json(
-          { success: false, message: 'Patient consent is required before analyzing a medical report.' },
-          { status: 400 }
-        );
-      }
+    if (!userConsent) {
+      return res.status(400).json({
+        success: false,
+        message: 'Patient consent is required before analyzing a medical report.',
+      });
+    }
 
-      if (uploaded) {
-        fileName = uploaded.name || 'Uploaded_Report';
-        mimeType = uploaded.type || 'application/octet-stream';
-        fileBuffer = Buffer.from(await uploaded.arrayBuffer());
+    if (req.file && Buffer.isBuffer(req.file.buffer)) {
+      fileName = req.file.originalname || 'Uploaded_Report';
+      mimeType = req.file.mimetype || 'application/octet-stream';
+      fileBuffer = req.file.buffer;
 
-        const ocrResult = await ocrService.extractTextFromBuffer(fileBuffer, mimeType, fileName);
-        reportText = ocrResult.text || '';
+      const ocrResult = await ocrService.extractTextFromBuffer(fileBuffer, mimeType, fileName);
+      reportText = ocrResult.text || '';
 
-        const hasUsableText = ocrResult.success && reportText.trim().length >= 8;
-        if (!hasUsableText && !geminiService.canUseMultimodal()) {
-          return NextResponse.json(
-            {
-              success: false,
-              message:
-                ('error' in ocrResult && ocrResult.error) ||
-                'Unable to read this document. Please upload a clearer PDF, JPG, JPEG, or PNG report.',
-            },
-            { status: 422 }
-          );
-        }
-      } else if (typeof textField === 'string') {
-        reportText = textField;
-      }
-    } else {
-      const body = await req.json();
-      reportText = body.reportText || '';
-      fileName = body.fileName || 'Pasted_Report.txt';
-      userConsent = Boolean(body.userConsent ?? body.user_consent);
-
-      if (!userConsent) {
-        return NextResponse.json(
-          { success: false, message: 'Patient consent is required before analyzing a medical report.' },
-          { status: 400 }
-        );
+      const hasUsableText = ocrResult.success && reportText.trim().length >= 8;
+      if (!hasUsableText && !geminiService.canUseMultimodal()) {
+        return res.status(422).json({
+          success: false,
+          message:
+            ('error' in ocrResult && ocrResult.error) ||
+            'Unable to read this document. Please upload a clearer PDF, JPG, JPEG, or PNG report.',
+        });
       }
     }
 
     if ((!reportText || !reportText.trim()) && !fileBuffer) {
-      return NextResponse.json(
-        { success: false, message: 'Please provide a medical report file (PDF, PNG, JPG) or text.' },
-        { status: 400 }
-      );
+      return res.status(400).json({
+        success: false,
+        message: 'Please provide a medical report file (PDF, PNG, JPG) or text.',
+      });
     }
 
     const analysis: Record<string, any> = await geminiService.analyzeReport(reportText, {
+      patientName: req.user?.full_name || 'Patient',
       reportType: 'Medical Report',
       fileName,
       fileBuffer,
@@ -84,7 +67,7 @@ export async function POST(req: Request) {
       fileName,
       fileType: mimeType,
       uploadDate: new Date().toISOString().split('T')[0],
-      patientName: 'Patient',
+      patientName: req.user?.full_name || 'Patient',
       reportType: analysis.reportType || 'Medical Report',
       aiAvailable: Boolean(analysis.aiAvailable),
       aiStatusMessage: analysis.aiStatusMessage,
@@ -103,12 +86,16 @@ export async function POST(req: Request) {
       extracted_text_preview: reportText,
     };
 
-    return NextResponse.json({ success: true, report: formatted }, { status: 200 });
+    return res.status(200).json({ success: true, report: formatted });
   } catch (err: any) {
     console.error('Report Analyzer Error:', err);
-    return NextResponse.json(
-      { success: false, message: err?.message || 'Error analyzing medical document.' },
-      { status: 500 }
-    );
+    return res.status(500).json({
+      success: false,
+      message: err?.message || 'Error analyzing medical document.',
+    });
   }
+}
+
+export async function POST(req: NextRequest) {
+  return runControllerChain([protect, analyzeReportAuthenticated], req);
 }

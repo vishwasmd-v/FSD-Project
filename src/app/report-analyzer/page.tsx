@@ -20,9 +20,17 @@ import {
   Trash2,
   AlertCircle,
   History,
+  Download,
 } from "lucide-react";
 import Link from "next/link";
-import { familyApi, getStoredToken, reportsApi } from "@/lib/api";
+import {
+  AUTH_CHANGE_EVENT,
+  authApi,
+  clearStoredAuth,
+  familyApi,
+  getStoredToken,
+  reportsApi,
+} from "@/lib/api";
 
 export default function ReportAnalyzerPage() {
   const [currentReport, setCurrentReport] = useState<ReportAnalysisResult | null>(null);
@@ -35,39 +43,67 @@ export default function ReportAnalyzerPage() {
   const [filterCategory, setFilterCategory] = useState<string>("All");
   const [showFullExtractedText, setShowFullExtractedText] = useState<boolean>(false);
 
-  useEffect(() => {
-    async function loadUserContext() {
-      const token = getStoredToken();
-      if (!token) {
-        setIsAuthenticated(false);
-        setIsLoadingInitial(false);
+  const resetReportSessionState = () => {
+    setCurrentReport(null);
+    setSavedReports([]);
+    setFamilyMembers([]);
+    setFilterCategory("All");
+    setShowFullExtractedText(false);
+    setIsAuthenticated(false);
+  };
+
+  const loadUserContext = async () => {
+    const token = getStoredToken();
+    if (!token) {
+      resetReportSessionState();
+      setIsLoadingInitial(false);
+      return;
+    }
+
+    setIsLoadingInitial(true);
+    try {
+      const meRes = await authApi.getMe();
+      if (!meRes?.success || !meRes?.user) {
+        clearStoredAuth();
+        resetReportSessionState();
         return;
       }
 
       setIsAuthenticated(true);
-      try {
-        const [famRes, repRes] = await Promise.allSettled([
-          familyApi.getFamilyMembers(),
-          reportsApi.getReports(),
-        ]);
+      const [famRes, repRes] = await Promise.all([
+        familyApi.getFamilyMembers(),
+        reportsApi.getReports(),
+      ]);
 
-        if (famRes.status === "fulfilled" && famRes.value?.success) {
-          setFamilyMembers(famRes.value.data || []);
-        }
-        if (repRes.status === "fulfilled" && repRes.value?.success) {
-          const list = repRes.value.data || [];
-          setSavedReports(list);
-          if (list.length > 0) {
-            setCurrentReport(list[0]);
-          }
-        }
-      } catch (_) {
-        // Keep clean empty state
-      } finally {
-        setIsLoadingInitial(false);
+      setFamilyMembers(famRes?.data || []);
+      const list = repRes?.data || [];
+      setSavedReports(list);
+      setCurrentReport(list[0] || null);
+      setFilterCategory("All");
+    } catch (err: any) {
+      if (err?.status === 401 || err?.status === 403 || !getStoredToken()) {
+        clearStoredAuth();
+        resetReportSessionState();
+      } else {
+        setErrorMessage(err?.message || "Unable to load your saved medical reports.");
       }
+    } finally {
+      setIsLoadingInitial(false);
     }
+  };
+
+  useEffect(() => {
     loadUserContext();
+
+    const handleAuthSync = () => {
+      loadUserContext();
+    };
+    window.addEventListener(AUTH_CHANGE_EVENT, handleAuthSync);
+    window.addEventListener("storage", handleAuthSync);
+    return () => {
+      window.removeEventListener(AUTH_CHANGE_EVENT, handleAuthSync);
+      window.removeEventListener("storage", handleAuthSync);
+    };
   }, []);
 
   const handleAnalyze = async (payload: {
@@ -77,67 +113,58 @@ export default function ReportAnalyzerPage() {
     memberId?: string;
     userConsent: boolean;
   }) => {
+    const token = getStoredToken();
+    if (!token) {
+      resetReportSessionState();
+      setErrorMessage("Please sign in to upload or analyze medical reports.");
+      return;
+    }
+
     setIsAnalyzing(true);
     setErrorMessage(null);
     try {
-      if (payload.file) {
-        const formData = new FormData();
-        formData.append("report", payload.file);
-        if (payload.memberId) {
-          formData.append("member_id", payload.memberId);
-        }
-        formData.append("report_type", "Medical Report");
-        formData.append("user_consent", String(payload.userConsent));
+      const uploadFile =
+        payload.file ||
+        (payload.reportText
+          ? new File([payload.reportText], payload.fileName || "Pasted_Lab_Report.txt", {
+              type: "text/plain",
+            })
+          : null);
 
-        if (getStoredToken()) {
-          try {
-            const res = await reportsApi.uploadReport(formData);
-            if (res.success && res.data) {
-              setCurrentReport(res.data);
-              setSavedReports((prev) => [res.data, ...prev.filter((r) => r.id !== res.data.id)]);
-              setFilterCategory("All");
-              return;
-            }
-          } catch (backendErr: any) {
-            console.warn("Backend upload attempt failed, falling back to /api/analyze-report:", backendErr?.message);
-          }
-        }
-
-        const directRes = await fetch("/api/analyze-report", {
-          method: "POST",
-          body: formData,
-        });
-        const directData = await directRes.json();
-        if (directRes.ok && directData.success && directData.report) {
-          setCurrentReport(directData.report);
-          setFilterCategory("All");
-          return;
-        }
-        throw new Error(
-          directData.message || "Unable to read or analyze this document. Please upload a clear PDF, JPG, JPEG, or PNG."
-        );
+      if (!uploadFile) {
+        throw new Error("Please upload a medical document or paste report text.");
       }
 
-      if (payload.reportText) {
-        const response = await fetch("/api/analyze-report", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
-        });
-        const data = await response.json();
-        if (!response.ok || !data.success) {
-          throw new Error(data.message || "Failed to analyze report text.");
-        }
-        if (data.report) {
-          setCurrentReport(data.report);
-          setFilterCategory("All");
-        }
+      const formData = new FormData();
+      formData.append("report", uploadFile);
+      if (payload.memberId) {
+        formData.append("member_id", payload.memberId);
       }
+      formData.append("report_type", "Medical Report");
+      formData.append("user_consent", String(payload.userConsent));
+
+      const res = await reportsApi.uploadReport(formData);
+      if (res.success && res.data) {
+        setCurrentReport(res.data);
+        setSavedReports((prev) => [res.data, ...prev.filter((r) => r.id !== res.data.id)]);
+        setFilterCategory("All");
+        setShowFullExtractedText(false);
+        return;
+      }
+
+      throw new Error(
+        res.message || "Unable to read or analyze this document. Please upload a clear PDF, JPG, JPEG, or PNG."
+      );
     } catch (err: any) {
+      if (err?.status === 401 || err?.status === 403 || !getStoredToken()) {
+        clearStoredAuth();
+        resetReportSessionState();
+      } else {
+        setCurrentReport(null);
+      }
       setErrorMessage(
         err?.message || "Unable to read or process this report. Please upload a clearer document."
       );
-      setCurrentReport(null);
     } finally {
       setIsAnalyzing(false);
     }
@@ -248,6 +275,7 @@ export default function ReportAnalyzerPage() {
         onAnalyze={handleAnalyze}
         isAnalyzing={isAnalyzing}
         familyMembers={familyMembers}
+        disabled={!isAuthenticated}
       />
 
       {/* Saved Reports History Bar */}
@@ -261,7 +289,7 @@ export default function ReportAnalyzerPage() {
             {savedReports.map((rep) => (
               <div
                 key={rep.id}
-                className={`flex items-center space-x-2 px-3 py-2 rounded-xl border text-xs font-semibold transition-all ${
+                className={`flex items-center space-x-2 px-3 py-2 rounded-xl border text-xs font-semibold transition-all max-w-full ${
                   currentReport?.id === rep.id
                     ? "bg-teal-50 border-teal-400 text-teal-900"
                     : "bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"
@@ -273,7 +301,7 @@ export default function ReportAnalyzerPage() {
                     setCurrentReport(rep);
                     setFilterCategory("All");
                   }}
-                  className="text-left"
+                  className="text-left truncate max-w-[200px] sm:max-w-xs"
                 >
                   <span>{rep.fileName}</span>
                   <span className="text-[10px] text-slate-500 ml-1.5">({rep.uploadDate})</span>
@@ -309,10 +337,10 @@ export default function ReportAnalyzerPage() {
           {/* Executive Health Summary Card */}
           <div className="bg-white rounded-3xl border border-slate-200/90 shadow-xs p-6 sm:p-8 space-y-6">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 border-b border-slate-100 gap-4">
-              <div>
-                <div className="flex items-center space-x-2">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
                   <h2 className="text-xl font-bold text-slate-900">{currentReport.reportType}</h2>
-                  <span className="text-xs bg-slate-100 text-slate-600 px-2 py-0.5 rounded-md font-medium">
+                  <span className="text-xs bg-slate-100 text-slate-600 px-2 py-0.5 rounded-md font-medium break-all">
                     {currentReport.fileName}
                   </span>
                 </div>
@@ -322,7 +350,15 @@ export default function ReportAnalyzerPage() {
                 </p>
               </div>
 
-              <div className="flex items-center space-x-2">
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => reportsApi.downloadReport(currentReport.id, currentReport.fileName).catch((e) => setErrorMessage(e.message))}
+                  className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-full border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-bold transition-colors"
+                >
+                  <Download className="w-3.5 h-3.5 text-teal-600" />
+                  <span>Download</span>
+                </button>
                 <div className={`flex items-center space-x-1.5 px-3.5 py-1.5 rounded-full border text-xs font-bold ${getRiskBadge(currentReport.riskAssessment).bg}`}>
                   {getRiskBadge(currentReport.riskAssessment).icon}
                   <span>{currentReport.riskAssessment}</span>

@@ -5,6 +5,9 @@ import Link from "next/link";
 import { FamilyMember, Appointment, Prescription, Medication } from "@/types";
 import AppointmentModal from "@/components/AppointmentModal";
 import {
+  AUTH_CHANGE_EVENT,
+  authApi,
+  clearStoredAuth,
   familyApi,
   appointmentsApi,
   prescriptionsApi,
@@ -79,18 +82,39 @@ export default function FamilyPage() {
     medDuration: "30 days",
   });
 
+  const resetSessionState = () => {
+    setFamilyMembers([]);
+    setAppointments([]);
+    setPrescriptions([]);
+    setSelectedMemberId("all");
+    setStatusFilter("all");
+    setEditingMember(null);
+    setAppointmentToReschedule(null);
+    setIsAppointmentModalOpen(false);
+    setIsMemberModalOpen(false);
+    setIsRxModalOpen(false);
+    setIsAuthenticated(false);
+  };
+
   const loadLiveFamilyData = async () => {
     const token = getStoredToken();
     if (!token) {
-      setIsAuthenticated(false);
+      resetSessionState();
       setLoading(false);
       return;
     }
 
-    setIsAuthenticated(true);
     setLoading(true);
     setErrorBanner(null);
     try {
+      const meRes = await authApi.getMe();
+      if (!meRes?.success || !meRes?.user) {
+        clearStoredAuth();
+        resetSessionState();
+        return;
+      }
+
+      setIsAuthenticated(true);
       const [famRes, aptRes, rxRes] = await Promise.all([
         familyApi.getFamilyMembers(),
         appointmentsApi.getAppointments(),
@@ -101,7 +125,12 @@ export default function FamilyPage() {
       setAppointments(aptRes?.data || []);
       setPrescriptions(rxRes?.data || []);
     } catch (err: any) {
-      setErrorBanner(err?.message || "Failed to load family health records from backend.");
+      if (err?.status === 401 || err?.status === 403 || !getStoredToken()) {
+        clearStoredAuth();
+        resetSessionState();
+      } else {
+        setErrorBanner(err?.message || "Failed to load family health records from backend.");
+      }
     } finally {
       setLoading(false);
     }
@@ -109,6 +138,16 @@ export default function FamilyPage() {
 
   useEffect(() => {
     loadLiveFamilyData();
+
+    const handleAuthSync = () => {
+      loadLiveFamilyData();
+    };
+    window.addEventListener(AUTH_CHANGE_EVENT, handleAuthSync);
+    window.addEventListener("storage", handleAuthSync);
+    return () => {
+      window.removeEventListener(AUTH_CHANGE_EVENT, handleAuthSync);
+      window.removeEventListener("storage", handleAuthSync);
+    };
   }, []);
 
   // Filtered Lists
@@ -587,7 +626,7 @@ export default function FamilyPage() {
                   className="bg-white rounded-3xl border border-slate-200/90 shadow-xs p-6 hover:shadow-md transition-shadow duration-200 flex flex-col md:flex-row md:items-center justify-between gap-6"
                 >
                   <div className="space-y-2">
-                    <div className="flex items-center space-x-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="text-base font-bold text-slate-900">{apt.memberName}</span>
                       <span className="text-xs px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 font-semibold">
                         {apt.relationship}
@@ -757,11 +796,11 @@ export default function FamilyPage() {
                   <table className="w-full text-left text-xs">
                     <thead className="bg-slate-50 text-slate-600 font-bold uppercase tracking-wider">
                       <tr>
-                        <th className="p-3">Medicine Name</th>
-                        <th className="p-3">Dosage</th>
-                        <th className="p-3">Frequency</th>
-                        <th className="p-3">Timing</th>
-                        <th className="p-3">Duration</th>
+                        <th className="p-3 whitespace-nowrap">Medicine Name</th>
+                        <th className="p-3 whitespace-nowrap">Dosage</th>
+                        <th className="p-3 whitespace-nowrap">Frequency</th>
+                        <th className="p-3 whitespace-nowrap">Timing</th>
+                        <th className="p-3 whitespace-nowrap">Duration</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
@@ -930,7 +969,7 @@ export default function FamilyPage() {
       {/* Family Member Add/Edit Modal */}
       {isMemberModalOpen && (
         <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-lg w-full shadow-2xl border border-slate-200 overflow-hidden">
+          <div className="bg-white rounded-3xl max-w-lg w-full max-h-[92vh] overflow-y-auto shadow-2xl border border-slate-200">
             <div className="p-5 bg-slate-900 text-white flex items-center justify-between">
               <h3 className="text-lg font-bold">
                 {editingMember ? "Edit Family Member" : "Add Family Member"}
@@ -1049,7 +1088,7 @@ export default function FamilyPage() {
       {/* Add Prescription Modal */}
       {isRxModalOpen && (
         <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-lg w-full shadow-2xl border border-slate-200 overflow-hidden">
+          <div className="bg-white rounded-3xl max-w-lg w-full max-h-[92vh] overflow-y-auto shadow-2xl border border-slate-200">
             <div className="p-5 bg-slate-900 text-white flex items-center justify-between">
               <h3 className="text-lg font-bold">Add Prescription Record</h3>
               <button onClick={() => setIsRxModalOpen(false)} className="text-slate-400 hover:text-white">

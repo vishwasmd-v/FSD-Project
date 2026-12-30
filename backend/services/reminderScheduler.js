@@ -162,14 +162,17 @@ async function scheduleAppointmentReminder({
 /**
  * Cancels pending/failed SMS reminders when an appointment is cancelled or deleted
  */
-async function cancelAppointmentReminder(appointmentId) {
+async function cancelAppointmentReminder(appointmentId, userId = null) {
   if (!appointmentId) return 0;
-  const [result] = await query(
-    `UPDATE notifications
+  let sql = `UPDATE notifications
      SET status = 'cancelled'
-     WHERE appointment_id = ? AND notification_type = '24_hour_reminder' AND status IN ('pending', 'failed')`,
-    [appointmentId]
-  );
+     WHERE appointment_id = ? AND notification_type = '24_hour_reminder' AND status IN ('pending', 'failed')`;
+  const params = [appointmentId];
+  if (userId !== null && userId !== undefined) {
+    sql += ' AND user_id = ?';
+    params.push(userId);
+  }
+  const [result] = await query(sql, params);
   return result.affectedRows || 0;
 }
 

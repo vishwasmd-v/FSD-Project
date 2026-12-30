@@ -68,8 +68,8 @@ export default function LoginPage() {
       }
 
       setTimeout(() => {
-        router.push("/");
-      }, 800);
+        window.location.assign("/");
+      }, 600);
     } catch (err: any) {
       setErrorMessage(err.message || "Authentication failed. Please check your credentials.");
     } finally {
