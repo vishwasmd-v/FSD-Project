@@ -1,11 +1,13 @@
 /**
  * MediWise Healthcare Platform
- * Transactional Email Verification Service (Resend REST API)
+ * Transactional Email Verification Service (Gmail SMTP via Nodemailer & Resend REST API)
  *
  * Security & Compliance Rules:
- * - RESEND_API_KEY and EMAIL_FROM live strictly on the server via environment variables.
+ * - SMTP_USER / SMTP_PASS / RESEND_API_KEY live strictly on the server via environment variables.
  * - Never logs plaintext OTP codes, passwords, or API credentials.
  */
+
+const nodemailer = require('nodemailer');
 
 function escapeHtml(value) {
   return String(value || '')
@@ -32,7 +34,30 @@ class EmailService {
     this.customTransport = null;
   }
 
-  getConfig() {
+  getSmtpConfig() {
+    const user = (process.env.SMTP_USER || process.env.GMAIL_USER || '').trim();
+    const rawPass = (process.env.SMTP_PASS || process.env.GMAIL_APP_PASSWORD || '').trim();
+    const pass = rawPass.replace(/\s+/g, '');
+
+    if (
+      !user ||
+      !pass ||
+      user.includes('your_') ||
+      pass.includes('your_') ||
+      pass.includes('placeholder')
+    ) {
+      return null;
+    }
+
+    const host = (process.env.SMTP_HOST || 'smtp.gmail.com').trim();
+    const port = parseInt(process.env.SMTP_PORT || '465', 10);
+    const secure = process.env.SMTP_SECURE ? process.env.SMTP_SECURE === 'true' : port === 465;
+    const from = (process.env.SMTP_FROM || `MediWise <${user}>`).trim();
+
+    return { host, port, secure, user, pass, from };
+  }
+
+  getResendConfig() {
     const apiKey = (process.env.RESEND_API_KEY || '').trim();
     const from = (process.env.EMAIL_FROM || 'MediWise <onboarding@resend.dev>').trim();
 
@@ -45,6 +70,10 @@ class EmailService {
     }
 
     return { apiKey, from };
+  }
+
+  getConfig() {
+    return this.getResendConfig();
   }
 
   /**
@@ -109,13 +138,47 @@ class EmailService {
       };
     }
 
-    const config = this.getConfig();
+    const smtpConfig = this.getSmtpConfig();
+    if (smtpConfig) {
+      try {
+        const transporter = nodemailer.createTransport({
+          host: smtpConfig.host,
+          port: smtpConfig.port,
+          secure: smtpConfig.secure,
+          auth: {
+            user: smtpConfig.user,
+            pass: smtpConfig.pass,
+          },
+        });
+        const info = await transporter.sendMail({
+          from: smtpConfig.from,
+          to: recipient,
+          subject,
+          text,
+          html,
+        });
+        return {
+          success: true,
+          provider: 'smtp',
+          messageId: info?.messageId || null,
+        };
+      } catch (smtpError) {
+        console.error('[EmailService] SMTP error sending OTP email:', smtpError.message);
+        return {
+          success: false,
+          statusCode: 502,
+          message: 'Unable to send verification email via SMTP. Please verify server email configuration.',
+        };
+      }
+    }
+
+    const config = this.getResendConfig();
     if (!config) {
       return {
         success: false,
         notConfigured: true,
         statusCode: 503,
-        message: 'Email verification service is not configured on the server (RESEND_API_KEY missing). Please contact support.',
+        message: 'Email verification service is not configured on the server. Please configure Gmail SMTP (SMTP_USER/SMTP_PASS) or Resend.',
       };
     }
 
