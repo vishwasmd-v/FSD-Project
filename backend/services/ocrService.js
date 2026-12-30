@@ -12,7 +12,6 @@
 
 const fs = require('fs');
 const path = require('path');
-const Tesseract = require('tesseract.js');
 // Polyfill Node <22.16 / serverless globals required by pdfjs-dist inside pdf-parse v2
 if (typeof process.getBuiltinModule !== 'function') {
   process.getBuiltinModule = (id) => {
@@ -60,15 +59,39 @@ if (typeof globalThis.Path2D === 'undefined') {
   };
 }
 
-let PDFParse;
-try {
-  const pdfModule = require('pdf-parse');
-  PDFParse = pdfModule.PDFParse || pdfModule;
-} catch (e) {
-  console.warn('pdf-parse module warning:', e.message);
+let cachedPDFParse = null;
+function getPDFParse() {
+  if (cachedPDFParse !== null) return cachedPDFParse;
+  try {
+    const pdfModule = require('pdf-parse');
+    cachedPDFParse = pdfModule.PDFParse || pdfModule;
+  } catch (e) {
+    console.warn('pdf-parse module warning:', e.message);
+    cachedPDFParse = false;
+  }
+  return cachedPDFParse;
 }
 
 class OCRService {
+  /**
+   * Determines whether local Tesseract WASM OCR can run safely without serverless worker ENOENT/hangs
+   */
+  isTesseractAvailable() {
+    if (process.env.VERCEL === '1' && process.env.ENABLE_VERCEL_TESSERACT !== '1') {
+      return false;
+    }
+    try {
+      const wasmPath = path.resolve(
+        process.cwd(),
+        'node_modules',
+        'tesseract.js-core',
+        'tesseract-core-relaxedsimd.wasm'
+      );
+      return fs.existsSync(wasmPath);
+    } catch (_) {
+      return false;
+    }
+  }
   /**
    * Validates magic bytes of uploaded PDF or image buffer to reject corrupted/disguised payloads
    */
@@ -212,6 +235,7 @@ class OCRService {
    * Extracts text from digital or scanned PDF buffer using PDFParse + Tesseract OCR fallback
    */
   async extractFromPdfBuffer(fileBuffer) {
+    const PDFParse = getPDFParse();
     if (typeof PDFParse === 'function') {
       let parser = null;
       try {
@@ -227,6 +251,15 @@ class OCRService {
             text: cleanedText,
             pages,
             method: 'pdf-parser'
+          };
+        }
+
+        if (!this.isTesseractAvailable()) {
+          return {
+            success: false,
+            text: cleanedText,
+            pages,
+            method: 'pdf-scanned-deferred'
           };
         }
 
@@ -309,18 +342,44 @@ class OCRService {
    * Performs optical character recognition on scanned images from Buffer using Tesseract
    */
   async extractFromImageBuffer(input) {
-    const result = await Tesseract.recognize(input, 'eng', {
-      logger: () => {} // Suppress verbose progress logs in production
-    });
+    if (!this.isTesseractAvailable()) {
+      return {
+        success: false,
+        text: '',
+        pages: 1,
+        method: 'deferred-to-vision',
+        error: 'Serverless Tesseract skipped; delegating image reading to AI vision.'
+      };
+    }
 
-    const recognizedText = result?.data?.text || '';
+    const { createWorker } = require('tesseract.js');
+    let worker = null;
+    try {
+      worker = await Promise.race([
+        createWorker('eng', 1, { logger: () => {} }),
+        new Promise((_, reject) =>
+          setTimeout(() => reject(new Error('OCR worker initialization timed out')), 15000)
+        ),
+      ]);
+      const result = await Promise.race([
+        worker.recognize(input),
+        new Promise((_, reject) =>
+          setTimeout(() => reject(new Error('OCR recognition timed out')), 20000)
+        ),
+      ]);
+      const recognizedText = result?.data?.text || '';
 
-    return {
-      success: true,
-      text: this.cleanText(recognizedText),
-      pages: 1,
-      method: 'tesseract-ocr'
-    };
+      return {
+        success: true,
+        text: this.cleanText(recognizedText),
+        pages: 1,
+        method: 'tesseract-ocr'
+      };
+    } finally {
+      if (worker && typeof worker.terminate === 'function') {
+        try { await worker.terminate(); } catch (_) {}
+      }
+    }
   }
 
   async extractFromImage(filePath) {

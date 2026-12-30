@@ -62,6 +62,10 @@ async function analyzeReportAuthenticated(req: any, res: any) {
       mimeType,
     });
 
+    const finalExtractedText =
+      (reportText && reportText.trim()) ||
+      (typeof analysis.extractedText === 'string' ? analysis.extractedText.trim() : '');
+
     const formatted = {
       id: `rep-${Date.now()}`,
       fileName,
@@ -82,8 +86,8 @@ async function analyzeReportAuthenticated(req: any, res: any) {
       actionableFollowUps: analysis.actionableFollowUps || [],
       medicalDisclaimer: analysis.medicalDisclaimer,
       geminiModelUsed: analysis.geminiModelUsed,
-      extractedText: reportText,
-      extracted_text_preview: reportText,
+      extractedText: finalExtractedText,
+      extracted_text_preview: finalExtractedText,
     };
 
     return res.status(200).json({ success: true, report: formatted });

@@ -131,6 +131,7 @@ STRICT MEDICAL SAFETY & ACCURACY RULES (MANDATORY):
   OUTPUT FORMAT REQUIREMENTS:
 Output ONLY valid JSON conforming strictly to this structure:
 {
+  ${hasAttachment && !cleanText ? '"extractedText": "Complete verbatim transcription of all readable text, headings, test tables, values, units, reference ranges, medications, and impressions visible in the attached document.",' : ''}
   "reportType": "Classify STRICTLY using one of these canonical types: 'Blood Test' (use for any CBC, glucose, lipid, thyroid, liver, kidney, urine, or vitamin lab panel), 'X-Ray', 'MRI', 'CT Scan', 'ECG', 'Ultrasound', 'Prescription', 'Discharge Summary', 'Psychological Evaluation', or 'Medical Report'",
   "overallHealthSummary": "2-4 clear sentences summarizing the key findings from this document in plain, patient-friendly language.",
   "riskAssessment": "Low Risk" | "Moderate Risk" | "High Risk Attention Needed",
@@ -328,6 +329,10 @@ Output ONLY valid JSON conforming strictly to this structure:
       } catch (err) {
         lastError = err;
         console.warn(`Gemini model ${modelCandidate} failed: ${err.message}`);
+        const status = err?.status || err?.code;
+        if (status === 401 || status === 403 || String(err.message || '').includes('API_KEY_INVALID')) {
+          break;
+        }
       }
     }
 
@@ -344,6 +349,7 @@ Output ONLY valid JSON conforming strictly to this structure:
 
     return {
       ...parsed,
+      extractedText: typeof parsed.extractedText === 'string' ? parsed.extractedText.trim() : '',
       biomarkers,
       normalCount,
       abnormalCount,

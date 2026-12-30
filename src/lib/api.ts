@@ -114,7 +114,12 @@ async function fetchClient(endpoint: string, options: RequestInit = {}) {
     ) {
       clearStoredAuth();
     }
-    const errorMsg = data?.message || data || `HTTP Error ${response.status}`;
+    const errorMsg =
+      response.status === 413
+        ? 'Uploaded file exceeds the 4.5 MB live server upload limit. Please upload a smaller PDF or compressed image.'
+        : response.status === 504
+        ? 'Document analysis timed out on the server. Please retry with a clearer or smaller file.'
+        : data?.message || data || `HTTP Error ${response.status}`;
     const err = new Error(errorMsg) as Error & {
       status?: number;
       code?: string;

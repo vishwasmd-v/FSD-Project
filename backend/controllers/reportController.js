@@ -368,7 +368,22 @@ async function uploadReport(req, res, next) {
       });
     }
 
-    if (analysisOutput.reportType) {
+    const visionExtractedText =
+      !hasUsableOcrText && typeof analysisOutput.extractedText === 'string'
+        ? analysisOutput.extractedText.trim()
+        : '';
+
+    if (visionExtractedText.length >= 8 && analysisOutput.reportType) {
+      await query(
+        "UPDATE medical_reports SET extracted_text = ?, ocr_status = 'completed', report_type = ? WHERE id = ? AND user_id = ?",
+        [visionExtractedText, String(analysisOutput.reportType).slice(0, 100), reportId, req.user.id]
+      );
+    } else if (visionExtractedText.length >= 8) {
+      await query(
+        "UPDATE medical_reports SET extracted_text = ?, ocr_status = 'completed' WHERE id = ? AND user_id = ?",
+        [visionExtractedText, reportId, req.user.id]
+      );
+    } else if (analysisOutput.reportType) {
       await query('UPDATE medical_reports SET report_type = ? WHERE id = ? AND user_id = ?', [
         String(analysisOutput.reportType).slice(0, 100),
         reportId,
@@ -457,7 +472,23 @@ async function analyzeReport(req, res, next) {
       mimeType: report.file_type
     });
 
-    if (analysisOutput.reportType) {
+    const needsVisionText = !text || text === '[Processed directly via Gemini Multimodal Vision]';
+    const visionText =
+      needsVisionText && typeof analysisOutput.extractedText === 'string'
+        ? analysisOutput.extractedText.trim()
+        : '';
+
+    if (visionText.length >= 8 && analysisOutput.reportType) {
+      await query(
+        "UPDATE medical_reports SET extracted_text = ?, ocr_status = 'completed', report_type = ? WHERE id = ? AND user_id = ?",
+        [visionText, String(analysisOutput.reportType).slice(0, 100), reportId, req.user.id]
+      );
+    } else if (visionText.length >= 8) {
+      await query(
+        "UPDATE medical_reports SET extracted_text = ?, ocr_status = 'completed' WHERE id = ? AND user_id = ?",
+        [visionText, reportId, req.user.id]
+      );
+    } else if (analysisOutput.reportType) {
       await query('UPDATE medical_reports SET report_type = ? WHERE id = ? AND user_id = ?', [
         String(analysisOutput.reportType).slice(0, 100),
         reportId,

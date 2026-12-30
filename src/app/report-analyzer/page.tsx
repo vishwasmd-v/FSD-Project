@@ -325,12 +325,38 @@ export default function ReportAnalyzerPage() {
         <div className="space-y-8 animate-in fade-in duration-300">
           {/* AI Availability Notice */}
           {currentReport.aiAvailable === false && (
-            <div className="p-4 rounded-2xl bg-amber-50 border border-amber-300 text-amber-900 text-xs flex items-start space-x-3">
-              <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
-              <div>
-                <span className="font-bold block">AI Interpretation Unavailable — Showing Direct OCR Extraction</span>
-                <span>{currentReport.aiStatusMessage}</span>
+            <div className="p-4 rounded-2xl bg-amber-50 border border-amber-300 text-amber-900 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start space-x-3">
+                <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                <div>
+                  <span className="font-bold block">AI Interpretation Unavailable — Showing Direct OCR Extraction</span>
+                  <span>{currentReport.aiStatusMessage}</span>
+                </div>
               </div>
+              <button
+                type="button"
+                disabled={isAnalyzing}
+                onClick={async () => {
+                  setIsAnalyzing(true);
+                  setErrorMessage(null);
+                  try {
+                    const res = await reportsApi.analyzeReport(currentReport.id);
+                    if (res?.success && res?.data) {
+                      setCurrentReport(res.data);
+                      setSavedReports((prev) =>
+                        prev.map((r) => (r.id === res.data.id ? res.data : r))
+                      );
+                    }
+                  } catch (err: any) {
+                    setErrorMessage(err?.message || "Failed to re-analyze report.");
+                  } finally {
+                    setIsAnalyzing(false);
+                  }
+                }}
+                className="px-4 py-2 rounded-xl bg-amber-700 hover:bg-amber-800 text-white font-bold whitespace-nowrap shrink-0 disabled:opacity-50"
+              >
+                {isAnalyzing ? "Analyzing..." : "Retry AI Analysis"}
+              </button>
             </div>
           )}
 
