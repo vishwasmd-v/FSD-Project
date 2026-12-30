@@ -8,7 +8,6 @@ const nextConfig = {
       'mysql2',
       'bcryptjs',
       'jsonwebtoken',
-      'nodemailer',
       'pdf-parse',
       'tesseract.js',
       '@google/genai',

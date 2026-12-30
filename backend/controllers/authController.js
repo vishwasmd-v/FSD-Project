@@ -135,6 +135,28 @@ async function register(req, res, next) {
       });
     }
 
+    const salt = await bcrypt.genSalt(12);
+    const password_hash = await bcrypt.hash(password, salt);
+
+    // Direct safe account creation when email OTP verification is disabled
+    if (process.env.REQUIRE_EMAIL_OTP !== 'true') {
+      const [result] = await query(
+        'INSERT INTO users (full_name, email, email_verified, phone, password_hash, role) VALUES (?, ?, ?, ?, ?, ?)',
+        [full_name, email, true, phone || null, password_hash, 'citizen']
+      );
+
+      const newUser = {
+        id: result.insertId,
+        full_name,
+        email,
+        email_verified: true,
+        phone: phone || null,
+        role: 'citizen'
+      };
+
+      return sendTokenResponse(newUser, 201, res, 'Account created successfully.');
+    }
+
     // 2. Enforce resend cooldown if a recent pending verification exists
     const [pendingRows] = await query(
       'SELECT id, last_sent_at, resend_count FROM email_verifications WHERE email = ?',
@@ -154,9 +176,7 @@ async function register(req, res, next) {
       }
     }
 
-    // 3. Hash password and OTP (never store or return plaintext OTP)
-    const salt = await bcrypt.genSalt(12);
-    const password_hash = await bcrypt.hash(password, salt);
+    // 3. Generate and hash OTP (never store or return plaintext OTP)
     const otp = generateOtpCode();
     const otp_hash = hashOtp(email, otp);
 

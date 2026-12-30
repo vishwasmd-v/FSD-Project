@@ -506,7 +506,7 @@ export default function LoginPage() {
                       {verificationPending
                         ? "Verifying OTP..."
                         : isSignUp
-                        ? "Sending OTP..."
+                        ? "Creating Account..."
                         : "Signing In..."}
                     </span>
                   </div>
@@ -602,7 +602,7 @@ export default function LoginPage() {
           <div className="bg-white rounded-3xl p-6 max-w-sm w-full space-y-4 shadow-2xl animate-in zoom-in-95 duration-150">
             <h3 className="text-base font-bold text-slate-900">Password Recovery</h3>
             <p className="text-xs text-slate-600 leading-relaxed">
-              Automated email password reset requires an active SMTP mail server configuration, which is not currently enabled in this environment. Please contact your MediWise administrator or register a new account.
+              Automated email password reset is not currently enabled. Please contact your MediWise administrator or register a new account.
             </p>
             <div className="flex justify-end space-x-2 pt-2">
               <button

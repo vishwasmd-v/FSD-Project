@@ -121,6 +121,7 @@ async function runTests() {
       ...process.env,
       CRON_SECRET: testCronSecret,
       SMS_DRY_RUN: 'true',
+      REQUIRE_EMAIL_OTP: 'true',
       RESEND_API_KEY: 're_test_local_next_key',
       RESEND_TEST_API_URL: `http://127.0.0.1:${mockEmailPort}/emails`,
       EMAIL_FROM: 'MediWise <onboarding@resend.dev>',

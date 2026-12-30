@@ -5,6 +5,8 @@
  * file upload validation, security headers, and rate limiting.
  */
 
+process.env.REQUIRE_EMAIL_OTP = 'true';
+
 const http = require('http');
 const path = require('path');
 const fs = require('fs');

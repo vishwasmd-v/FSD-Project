@@ -3,6 +3,8 @@
  * Phase 3 Automated Authentication & Security Middleware Test Suite
  */
 
+process.env.REQUIRE_EMAIL_OTP = 'true';
+
 const http = require('http');
 const crypto = require('crypto');
 const app = require('../server');
